@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terepi anyag → TolnAPP</title>
+<style>
+  :root{--bg:#111317;--panel:#1b1f26;--line:#2b313b;--txt:#eef1f5;--dim:#9aa4b2;
+        --ok:#3fb950;--warn:#d99a2b;--bad:#e5534b;--acc:#4c8dff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+       font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+  .wrap{max-width:1280px;margin:0 auto;padding:18px}
+  h1{font-size:19px;margin:0 0 4px}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+  .f{flex:1;min-width:200px}
+  label{display:block;font-size:11.5px;color:var(--dim);text-transform:uppercase;
+        letter-spacing:.9px;margin-bottom:5px}
+  input,select,textarea{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:9px;
+        background:#0e1116;color:var(--txt);font:inherit}
+  .btn{padding:10px 16px;border:1px solid var(--line);border-radius:10px;background:#20262f}
+  .btn:hover{background:#2a313c}
+  .btn.pri{background:#1d3a6b;border-color:#2b55a0;color:#dbe8ff}
+  .btn.ok{background:#17391d;border-color:#2a6b33;color:#c9f5d0}
+  .btn.bad{background:#3a1a18;border-color:#6b2a26;color:#f5cfcb}
+  .btn:disabled{opacity:.4;cursor:default}
+  .pill{display:inline-block;padding:2px 9px;border-radius:999px;border:1px solid var(--line);font-size:11.5px}
+  .pill.ok{color:var(--ok);border-color:#1e4620}
+  .pill.warn{color:var(--warn);border-color:#4a3a14}
+  .hide{display:none!important}
+
+  /* átnézés */
+  .review{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(320px,1fr);gap:16px}
+  .photo{background:#000;border:1px solid var(--line);border-radius:12px;overflow:hidden;
+         display:flex;align-items:center;justify-content:center;min-height:380px}
+  .photo img{max-width:100%;max-height:72vh;display:block}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-size:13.5px;margin-bottom:14px}
+  .kv dt{color:var(--dim)}
+  .kv dd{margin:0;font-variant-numeric:tabular-nums}
+  .acts{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+  .acts .btn{flex:1;min-width:120px;text-align:center}
+  .cand{border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin-bottom:7px;
+        display:flex;gap:10px;align-items:center;font-size:13px}
+  .cand b{font-variant-numeric:tabular-nums}
+  .cand button{margin-left:auto;padding:5px 10px;border:1px solid var(--line);border-radius:8px;font-size:12px}
+  .prog{height:5px;background:#0e1116;border-radius:999px;overflow:hidden;margin-bottom:14px}
+  .prog i{display:block;height:100%;background:var(--acc)}
+  .keys{font-size:12px;color:var(--dim);margin-top:10px}
+  kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 5px;
+      font:11.5px ui-monospace,monospace;background:#0e1116}
+  textarea{height:120px;font:12px ui-monospace,monospace;white-space:pre;overflow:auto}
+  .note{font-size:13px;color:var(--dim);line-height:1.6}
+  .step{margin:0 0 10px;padding-left:22px;position:relative}
+  .step b{color:var(--txt)}
+  .step::before{content:attr(data-n);position:absolute;left:0;top:0;width:16px;height:16px;
+      border-radius:50%;background:#2a313c;font-size:10.5px;line-height:16px;text-align:center;color:var(--txt)}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  td,th{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left}
+  th{color:var(--dim);font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.7px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Terepi anyag → TolnAPP</h1>
+<div class="sub">A terepi appból kapott CSV-ből és fotókból beilleszthető <code>Hibak</code> és <code>Fotok</code> sorokat,
+valamint a Drive-ba másolható, átnevezett képeket készít. Semmit nem küld sehová — minden a böngésződben fut.</div>
+
+<!-- ===================== 1. BETÖLTÉS ===================== -->
+<div class="card" id="cLoad">
+  <div class="row">
+    <div class="f">
+      <label>1 · Terepi CSV</label>
+      <input type="file" id="fCsv" accept=".csv,text/csv">
+    </div>
+    <div class="f">
+      <label>2 · Fotók (mind kijelölve)</label>
+      <input type="file" id="fJpg" accept="image/jpeg" multiple>
+    </div>
+  </div>
+  <div class="row" style="margin-top:14px">
+    <div class="f">
+      <label>Rögzítette — Felhasznalo_ID</label>
+      <input id="fUser" placeholder="pl. 3367d092">
+    </div>
+    <div class="f">
+      <label>Monogram</label>
+      <input id="fMono" placeholder="MM">
+    </div>
+    <div class="f">
+      <label>Meglévő Hibak export (nem kötelező, a duplumszűréshez)</label>
+      <input type="file" id="fHibak" accept=".csv,text/csv">
+    </div>
+  </div>
+  <div class="row" style="margin-top:16px">
+    <button class="btn pri" id="bStart" disabled>Átnézés indítása</button>
+    <span id="loadInfo" class="note"></span>
+  </div>
+</div>
+
+<!-- ===================== 2. ÁTNÉZÉS ===================== -->
+<div class="card hide" id="cRev">
+  <div class="prog"><i id="progBar" style="width:0%"></i></div>
+  <div class="review">
+    <div class="photo"><img id="revImg" alt=""></div>
+    <div>
+      <dl class="kv" id="revKv"></dl>
+
+      <div class="row">
+        <div class="f"><label>Út</label><input id="eUt"></div>
+        <div class="f"><label>Oldal</label>
+          <select id="eOldal"><option value="0">0 — osztatlan</option>
+            <option value="1">1 — jobb</option><option value="2">2 — bal</option></select></div>
+        <div class="f"><label>Szelvény (m)</label><input id="eSz" type="number"></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div class="f"><label>Prioritás</label>
+          <select id="ePrio"><option value="ALACSONY">ALACSONY → monitoring</option>
+            <option value="KOZEPES">KOZEPES</option>
+            <option value="MAGAS">MAGAS → javítandó</option></select></div>
+        <div class="f"><label>Sáv</label>
+          <select id="eSav"><option value="">—</option>
+            <option value="ELOZO_SAV">Előző sáv (A-1)</option>
+            <option value="HALADO_SAV">Haladó sáv (A-2)</option>
+            <option value="LEALLO_SAV">Leálló sáv (A-3)</option></select></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div class="f"><label>Leírás</label><input id="eLeiras"></div>
+      </div>
+
+      <div id="candBox" style="margin-top:16px"></div>
+
+      <div class="acts">
+        <button class="btn ok" id="bNew">Új hiba <kbd>Enter</kbd></button>
+        <button class="btn bad" id="bSkip">Elvetés <kbd>D</kbd></button>
+        <button class="btn" id="bBack">‹ Előző</button>
+      </div>
+      <div class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> prioritás · <kbd>Enter</kbd> új hiba és tovább ·
+        <kbd>D</kbd> elvetés · <kbd>←</kbd> vissza</div>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 3. EREDMÉNY ===================== -->
+<div class="card hide" id="cOut">
+  <h1 style="margin-bottom:12px">Kész — <span id="outSum"></span></h1>
+
+  <p class="step" data-n="1"><b>Hozd létre a mappát</b> a Drive-on:
+    <code id="outFolder"></code> az app adatmappáján belül
+    (<code>appsheet/data/M6TolnAPP-3899959/</code>).</p>
+
+  <p class="step" data-n="2"><b>Töltsd le az átnevezett képeket</b> és másold be ebbe a mappába.</p>
+  <button class="btn" id="bDl">Képek letöltése átnevezve (<span id="dlCnt">0</span>)</button>
+
+  <p class="step" data-n="3" style="margin-top:18px"><b>Illeszd be a sorokat</b> a Google Sheetbe.
+    Kattints a <code>Hibak</code> lap első <i>üres</i> sorának A oszlopába, és nyomj <kbd>Ctrl</kbd>+<kbd>V</kbd>-t.
+    Ugyanígy a <code>Fotok</code> lapon.</p>
+
+  <div class="row" style="margin-top:12px">
+    <div class="f">
+      <label>Hibak — <span id="nHibak">0</span> sor</label>
+      <textarea id="tHibak" readonly></textarea>
+      <button class="btn" style="margin-top:8px" data-copy="tHibak">Másolás vágólapra</button>
+    </div>
+    <div class="f">
+      <label>Fotok — <span id="nFotok">0</span> sor</label>
+      <textarea id="tFotok" readonly></textarea>
+      <button class="btn" style="margin-top:8px" data-copy="tFotok">Másolás vágólapra</button>
+    </div>
+  </div>
+
+  <p class="note" style="margin-top:18px">A beillesztés után a TolnAPP-ban a képeknek azonnal látszódniuk kell.
+    Ha nem jelennek meg, a <code>Fajl</code> útvonal és a tényleges mappanév nem egyezik — ellenőrizd az 1. lépést.</p>
+
+  <div style="margin-top:18px">
+    <button class="btn" id="bAgain">Új adag betöltése</button>
+  </div>
+</div>
+
+<div class="card hide" id="cLog"><table id="logTbl"></table></div>
+
+</div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script src="import.js"></script>
+</body>
+</html>

@@ -124,19 +124,55 @@ function rajzolStatus() {
 
 /* ===================== kamera ===================== */
 
-async function startCam() {
+function stopCam() {
+  if (State.stream) {
+    for (const t of State.stream.getTracks()) { try { t.stop(); } catch (e) { /* mar leallt */ } }
+    State.stream = null;
+  }
+}
+
+async function startCam(csendben) {
+  stopCam();
   try {
     State.stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
       audio: false,
     });
-    $('video').srcObject = State.stream;
+    const v = $('video');
+    v.srcObject = State.stream;
+    await v.play().catch(() => { /* autoplay elutasitas: a watchdog ujraprobalja */ });
+    // ha a sav magatol veget er (rendszer elvette), azonnal inditsuk ujra
+    for (const t of State.stream.getTracks()) {
+      t.onended = () => { if (!document.hidden) startCam(true); };
+    }
+    camWatch.utolso = -1; camWatch.holt = 0;
     return true;
   } catch (e) {
-    toast('Kamera nem indult: ' + e.name + ' — a gomb a telefon kameráját nyitja', 5000);
+    if (!csendben) toast('Kamera nem indult: ' + e.name + ' — a gomb a telefon kameráját nyitja', 5000);
     return false;
   }
 }
+
+/* Befagyas-figyelo: ha a video ideje 3 ellenorzesen at (kb. 6 mp) nem halad,
+   pedig a kepernyo lathato es nincs eppen felvetel folyamatban, ujrainditjuk. */
+const camWatch = { utolso: -1, holt: 0 };
+function camWatchdog() {
+  if (document.hidden || !State.stream || State.pending) { camWatch.holt = 0; return; }
+  const v = $('video');
+  const t = v.currentTime;
+  if (t === camWatch.utolso) {
+    camWatch.holt++;
+    if (camWatch.holt >= 3) {
+      camWatch.holt = 0;
+      toast('Élőkép újraindítása…', 1500);
+      startCam(true);
+    }
+  } else {
+    camWatch.holt = 0;
+  }
+  camWatch.utolso = t;
+}
+setInterval(camWatchdog, 2000);
 
 /** Tartalék: a telefon saját kamera-appja fájlfeltöltésen keresztül. */
 function fallbackCapture() {
@@ -221,17 +257,20 @@ async function ment(prio) {
   const id = uuid();
   const szTxt = G.szelvenyStr(pos.szelveny);
 
+  /* A kepre csak az ido es a hely kerul - a prioritas, pontossag es a
+     palya-megbizhatosag a CSV-ben es a listaban amugy is megvan. */
   belyegez(p.canvas, [
     G.idoStr(d),
     (pos.ut || '?') + ' ut ' + szTxt + ' km  ' + (pos.pk === null ? '?' : pos.pk) + ' pk',
-    'KATYU  ' + PRIO_NEV[prio] + (pos.acc ? '  +-' + Math.round(pos.acc) + ' m' : '') +
-      (pos.pkBiztos ? '' : '  (palya ellenorzendo)'),
   ]);
 
   const blob = await new Promise(r => p.canvas.toBlob(r, 'image/jpeg', JPEG_Q));
+  /* Az uuid a fajlnev UTOLSO tagja, fix 8 jegyu - ebbol lesz a TolnAPP-ban a
+     Foto_ID es a Hiba_ID, ezert egyertelmuen visszanyerhetonek kell lennie.
+     A szelveny elvalaszto nelkul megy bele, hogy ne bontsa el a tagolast. */
   const nev = [State.mono, G.idoFajl(d), (pos.ut || 'X'),
     (pos.pk === null ? 'Xpk' : pos.pk + 'pk'),
-    szTxt.replace('+', '_'), prio].join('_') + '.jpg';
+    (pos.szelveny == null ? 'X' : pos.szelveny), prio, id].join('_') + '.jpg';
 
   const tetel = {
     uuid: id, ido: d.toISOString(), fajlnev: nev,
@@ -302,13 +341,13 @@ function rajzolLista() {
 
 /* ===================== export ===================== */
 
-const CSV_FEJ = ['ido', 'monogram', 'hibatipus', 'ut_id', 'oldalkod', 'szelveny_m',
+const CSV_FEJ = ['uuid', 'ido', 'monogram', 'hibatipus', 'ut_id', 'oldalkod', 'szelveny_m',
   'lat', 'lon', 'pontossag_m', 'uttol_m', 'prioritas', 'kezelesimod',
   'keresztmetszeti_hely', 'elemtipus', 'pk_forras', 'pk_biztos', 'fajlnev'];
 
 function csvExport() {
   if (!State.tetelek.length) { toast('Nincs mit exportálni'); return; }
-  const sor = t => [t.ido, t.mono, t.hibatipus, t.ut || '', t.oldalkod == null ? '' : t.oldalkod,
+  const sor = t => [t.uuid, t.ido, t.mono, t.hibatipus, t.ut || '', t.oldalkod == null ? '' : t.oldalkod,
     t.szelveny_m == null ? '' : t.szelveny_m,
     t.lat == null ? '' : t.lat.toFixed(7), t.lon == null ? '' : t.lon.toFixed(7),
     t.pontossag_m == null ? '' : Math.round(t.pontossag_m),
@@ -363,6 +402,17 @@ function kotesek() {
   $('setBack').onclick = () => show('scCap');
   $('btnCsv2').onclick = csvExport;
   $('btnDlAll').onclick = osszesLetolt;
+  $('btnCam').onclick = async () => {
+    const ok = await startCam();
+    toast(ok ? 'Kamera újraindítva' : 'Nem sikerült — a gomb a telefon kameráját nyitja');
+    if (ok) show('scCap');
+  };
+  $('btnExit').onclick = () => {
+    stopCam();
+    window.close();
+    // ha a bongeszo nem engedi bezarni, legalabb mondjuk meg, mi a teendo
+    setTimeout(() => toast('A böngésző nem engedte bezárni — használd a vissza gesztust', 4000), 350);
+  };
   $('btnWipe').onclick = async () => {
     if (!confirm('Biztosan törlöd a mai összes tételt az appból?\n' +
       'A letöltött képek és a CSV megmaradnak a telefonon.')) return;
@@ -417,7 +467,14 @@ async function init() {
   startGps();
   await startCam();
   wakeLock();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeLock(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    wakeLock();
+    // hatterbol visszaterve a kamera gyakran halott savval jon vissza
+    const el = State.stream && State.stream.getVideoTracks()[0];
+    if (!State.stream || !el || el.readyState === 'ended' || !State.stream.active) startCam(true);
+    else $('video').play().catch(() => { /* a watchdog kezeli */ });
+  });
 
   $('diag').textContent =
     'Betöltött vonalak: ' + G.LINES.length + ' (' +

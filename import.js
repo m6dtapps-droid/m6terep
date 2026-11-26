@@ -1,0 +1,319 @@
+/* Terepi anyag → TolnAPP importáló. Minden a böngészőben fut, semmi nem megy ki. */
+'use strict';
+
+const G = window.TerepGeo;
+G.decodeData(window.SZELVENY_DATA);
+const $ = id => document.getElementById(id);
+
+/* A Google Sheet lapjainak pontos oszlopsorrendje. Ha a táblába új oszlop kerül,
+   ezt a két listát kell hozzáigazítani, különben elcsúszik a beillesztés. */
+const HIBAK_COLS = ['Hiba_ID', 'HibaSzam', 'HibaSzamVegleges', 'HibaSzamVeglegesitesIdeje',
+  'Temakor_ID', 'ElemTipus_ID', 'HibaTipus_ID', 'Objektum_ID', 'Ut_ID', 'OldalKod',
+  'KezdoSzelveny_m', 'VegSzelveny_m', 'Hossz_m', 'KeresztmetszetiHely_ID', 'Pozicio_ID',
+  'GPS_Kezdo', 'GPS_Veg', 'Auto_Ut_ID', 'Auto_OldalKod', 'Auto_Szelveny_m',
+  'GeometriaTipus_ID', 'Prioritas_ID', 'KezelesiMod_ID', 'Statusz_ID', 'Leiras', 'Megjegyzes',
+  'Rogzitette', 'RogzitesIdeje', 'LetrehozoBejaras_ID', 'AktualisMegfigyeles_ID',
+  'Keszrejelento', 'KeszrejelentesIdeje', 'KeszrejelentesMegjegyzes', 'TorlesreJelolve'];
+
+const FOTOK_COLS = ['Foto_ID', 'Hiba_ID', 'Megfigyeles_ID', 'Objektum_ID', 'Bejaras_ID',
+  'RepedesMunkaterulet_ID', 'FotoTipus_ID', 'DatumIdo', 'Felhasznalo_ID', 'GPS', 'Fajl',
+  'Megjegyzes', 'LetrehozasIdeje', 'Auto_ReferenciaSzelveny_ID', 'Auto_Ut_ID', 'Auto_OldalKod',
+  'Auto_Szelveny_m', 'Ut_ID', 'OldalKod', 'Szelveny_m', 'JavasoltObjektum_ID'];
+
+const LANE_ELEM = { ELOZO_SAV: 'A-1', HALADO_SAV: 'A-2', LEALLO_SAV: 'A-3' };
+const PRIO_KEZ = { ALACSONY: 'MONITORING', KOZEPES: '', MAGAS: 'JAVITANDO' };
+const KOZEL_M = 60;      // ennyin belül ajánlunk meglévő hibát
+
+const S = {
+  items: [], i: 0, photos: new Map(), existing: [],
+  user: localStorage.getItem('impUser') || '',
+  mono: localStorage.getItem('impMono') || 'MM',
+};
+
+/* ===================== CSV ===================== */
+
+function parseCsv(txt) {
+  txt = txt.replace(/^﻿/, '');
+  const sep = (txt.split('\n')[0].split(';').length > txt.split('\n')[0].split(',').length) ? ';' : ',';
+  const rows = [];
+  let row = [], cell = '', q = false;
+  for (let i = 0; i < txt.length; i++) {
+    const c = txt[i];
+    if (q) {
+      if (c === '"') { if (txt[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+      else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === sep) { row.push(cell); cell = ''; }
+    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (c !== '\r') cell += c;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  if (!rows.length) return [];
+  const hdr = rows[0].map(h => h.trim());
+  return rows.slice(1).filter(r => r.some(v => v !== ''))
+    .map(r => Object.fromEntries(hdr.map((h, i) => [h, (r[i] || '').trim()])));
+}
+
+/* ===================== segédek ===================== */
+
+const ket = n => String(n).padStart(2, '0');
+const fmtDt = d => d.getFullYear() + '-' + ket(d.getMonth() + 1) + '-' + ket(d.getDate()) + ' ' +
+  ket(d.getHours()) + ':' + ket(d.getMinutes()) + ':' + ket(d.getSeconds());
+const fmtDate = d => d.getFullYear() + '-' + ket(d.getMonth() + 1) + '-' + ket(d.getDate());
+
+/** A legközelebbi tényleges Szelvenyek sor azonosítója, pl. M6_2_99400. */
+function refSzelvenyId(ut, pk, sz) {
+  const L = G.LINES.find(l => l.ut === ut && l.pk === pk);
+  if (!L || sz == null) return '';
+  let bi = 0, bd = Infinity;
+  for (let i = 0; i < L.n; i++) {
+    const d = Math.abs(L.s[i] - sz);
+    if (d < bd) { bd = d; bi = i; }
+  }
+  return ut + '_' + pk + '_' + L.s[bi];
+}
+
+function tsv(cols, objs) {
+  return objs.map(o => cols.map(c => {
+    const v = o[c];
+    if (v === null || v === undefined) return '';
+    return String(v).replace(/\t/g, ' ').replace(/\r?\n/g, ' ');
+  }).join('\t')).join('\n');
+}
+
+/* ===================== betöltés ===================== */
+
+function tryEnable() {
+  const ok = S.items.length > 0 && $('fUser').value.trim().length > 0;
+  $('bStart').disabled = !ok;
+  const parosult = S.items.filter(it => S.photos.has(it.fajlnev)).length;
+  $('loadInfo').textContent = S.items.length
+    ? (S.items.length + ' tétel · ' + parosult + ' fotó párosítva' +
+       (parosult < S.items.length ? ' · ' + (S.items.length - parosult) + ' fotó hiányzik!' : '') +
+       (S.existing.length ? ' · ' + S.existing.length + ' meglévő hiba betöltve' : ''))
+    : '';
+}
+
+$('fCsv').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  f.text().then(t => {
+    S.items = parseCsv(t).map(r => ({
+      uuid: r.uuid || '', ido: r.ido, mono: r.monogram || S.mono,
+      ut: r.ut_id, oldal: r.oldalkod === '' ? null : parseInt(r.oldalkod, 10),
+      sz: r.szelveny_m === '' ? null : parseInt(r.szelveny_m, 10),
+      lat: r.lat, lon: r.lon, acc: r.pontossag_m,
+      prio: r.prioritas || 'KOZEPES', sav: r.sav || '',
+      pkBiztos: r.pk_biztos === '1', pkForras: r.pk_forras || '',
+      fajlnev: r.fajlnev,
+      leiras: (r.prioritas === 'ALACSONY') ? 'Kátyúkezdemény' : 'Kátyú',
+      dontes: null, hibaId: null,
+    }));
+    if (S.items.length && S.items[0].mono) { S.mono = S.items[0].mono; $('fMono').value = S.mono; }
+    tryEnable();
+  });
+};
+
+$('fJpg').onchange = e => {
+  S.photos = new Map();
+  for (const f of e.target.files) S.photos.set(f.name, f);
+  tryEnable();
+};
+
+$('fHibak').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  f.text().then(t => {
+    S.existing = parseCsv(t).filter(r => r.Hiba_ID).map(r => ({
+      id: r.Hiba_ID, ut: r.Ut_ID, oldal: parseInt(r.OldalKod, 10),
+      sz: parseFloat(r.KezdoSzelveny_m), leiras: r.Leiras || '', statusz: r.Statusz_ID || '',
+    })).filter(r => !isNaN(r.sz));
+    tryEnable();
+  });
+};
+
+$('fUser').value = S.user; $('fMono').value = S.mono;
+$('fUser').oninput = e => { S.user = e.target.value.trim(); localStorage.setItem('impUser', S.user); tryEnable(); };
+$('fMono').oninput = e => { S.mono = e.target.value.trim().toUpperCase(); localStorage.setItem('impMono', S.mono); };
+
+/* ===================== átnézés ===================== */
+
+$('bStart').onclick = () => { S.i = 0; $('cLoad').classList.add('hide'); $('cRev').classList.remove('hide'); mutat(); };
+
+let objUrl = null;
+function mutat() {
+  while (S.i < S.items.length && S.items[S.i].dontes === 'skip') S.i++;
+  if (S.i >= S.items.length) return kesz();
+  const it = S.items[S.i];
+
+  $('progBar').style.width = (100 * S.i / S.items.length) + '%';
+
+  if (objUrl) URL.revokeObjectURL(objUrl);
+  const ph = S.photos.get(it.fajlnev);
+  if (ph) { objUrl = URL.createObjectURL(ph); $('revImg').src = objUrl; }
+  else { $('revImg').removeAttribute('src'); }
+
+  const d = new Date(it.ido);
+  $('revKv').innerHTML =
+    '<dt>Sorszám</dt><dd>' + (S.i + 1) + ' / ' + S.items.length + '</dd>' +
+    '<dt>Idő</dt><dd>' + fmtDt(d) + '</dd>' +
+    '<dt>GPS</dt><dd>' + it.lat + ', ' + it.lon + ' <span class="pill">±' + it.acc + ' m</span></dd>' +
+    '<dt>Fotó</dt><dd>' + (ph ? it.fajlnev : '<span class="pill warn">hiányzik: ' + it.fajlnev + '</span>') + '</dd>' +
+    '<dt>Pálya</dt><dd>' + (it.pkBiztos
+      ? '<span class="pill ok">menetirányból</span>'
+      : '<span class="pill warn">bizonytalan — ellenőrizd</span>') + '</dd>';
+
+  $('eUt').value = it.ut || '';
+  $('eOldal').value = String(it.oldal == null ? 0 : it.oldal);
+  $('eSz').value = it.sz == null ? '' : it.sz;
+  $('ePrio').value = it.prio;
+  $('eSav').value = it.sav;
+  $('eLeiras').value = it.leiras;
+
+  jeloltek(it);
+}
+
+function jeloltek(it) {
+  const box = $('candBox');
+  if (!S.existing.length) { box.innerHTML = ''; return; }
+  const k = S.existing.filter(e => e.ut === it.ut && e.oldal === it.oldal &&
+    Math.abs(e.sz - it.sz) <= KOZEL_M).sort((a, b) => Math.abs(a.sz - it.sz) - Math.abs(b.sz - it.sz));
+  if (!k.length) { box.innerHTML = '<div class="note">Nincs meglévő hiba ' + KOZEL_M + ' méteren belül.</div>'; return; }
+  box.innerHTML = '<label>Lehet, hogy ez már meglévő hiba</label>' + k.slice(0, 5).map(e =>
+    '<div class="cand"><b>' + G.szelvenyStr(e.sz) + '</b>' +
+    '<span class="pill">' + Math.round(Math.abs(e.sz - it.sz)) + ' m</span>' +
+    '<span style="color:var(--dim)">' + (e.leiras || '—') + ' · ' + e.statusz + '</span>' +
+    '<button data-hid="' + e.id + '">Ehhez kapcsolom</button></div>').join('') +
+    '<div class="note" style="margin-top:6px">A közelség nem bizonyíték: lehet két külön kátyú, ' +
+    'elírt oldal vagy beakadt GPS is. Te döntesz.</div>';
+  for (const b of box.querySelectorAll('button')) b.onclick = () => rogzit('exist', b.dataset.hid);
+}
+
+function beolvas(it) {
+  it.ut = $('eUt').value.trim();
+  it.oldal = parseInt($('eOldal').value, 10);
+  it.sz = $('eSz').value === '' ? null : parseInt($('eSz').value, 10);
+  it.prio = $('ePrio').value;
+  it.sav = $('eSav').value;
+  it.leiras = $('eLeiras').value.trim();
+}
+
+function rogzit(dontes, hibaId) {
+  const it = S.items[S.i];
+  beolvas(it);
+  it.dontes = dontes;
+  it.hibaId = hibaId || null;
+  S.i++;
+  mutat();
+}
+
+$('bNew').onclick = () => rogzit('new');
+$('bSkip').onclick = () => rogzit('skip');
+$('bBack').onclick = () => { if (S.i > 0) { S.i--; S.items[S.i].dontes = null; mutat(); } };
+
+document.addEventListener('keydown', e => {
+  if ($('cRev').classList.contains('hide')) return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') {
+    if (e.key !== 'Enter') return;
+  }
+  if (e.key === 'Enter') { e.preventDefault(); rogzit('new'); }
+  else if (e.key === 'd' || e.key === 'D') { e.preventDefault(); rogzit('skip'); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); $('bBack').click(); }
+  else if (e.key === '1') { $('ePrio').value = 'ALACSONY'; }
+  else if (e.key === '2') { $('ePrio').value = 'KOZEPES'; }
+  else if (e.key === '3') { $('ePrio').value = 'MAGAS'; }
+});
+
+/* ===================== kimenet ===================== */
+
+
+/** A TolnAPP kulcsa: 8 jegyu hex, ahogy az AppSheet UNIQUEID() is adja.
+    Elsosorban a CSV uuid oszlopabol; ha az hianyzik (regi export), a fajlnev
+    utolso tagjabol, vegso esetben generalt ertekbol. */
+function azonosito(it) {
+  const hex8 = v => /^[0-9a-f]{8}$/i.test(v || '');
+  if (hex8(it.uuid)) return it.uuid.toLowerCase();
+  const utolso = (it.fajlnev || '').split('_').pop().split('.')[0];
+  if (hex8(utolso)) return utolso.toLowerCase();
+  let s = '';
+  while (s.length < 8) s += Math.floor(Math.random() * 16).toString(16);
+  return s;
+}
+
+const out = { hibak: [], fotok: [], files: [] };
+
+function kesz() {
+  out.hibak = []; out.fotok = []; out.files = [];
+  const keptek = S.items.filter(it => it.dontes === 'new' || it.dontes === 'exist');
+  const nap = keptek.length ? fmtDate(new Date(keptek[0].ido)) : fmtDate(new Date());
+  const mappa = 'Fotok_Images/' + nap + '_' + S.mono + '_Hibafelvétel';
+
+  for (const it of keptek) {
+    const d = new Date(it.ido);
+    const dt = fmtDt(d);
+    const fotoId = azonosito(it);
+    const hibaId = it.dontes === 'exist' ? it.hibaId : fotoId;
+    const gps = it.lat + ', ' + it.lon;
+    const ujNev = fotoId + '.Fajl.' + ket(d.getUTCHours()) + ket(d.getUTCMinutes()) + ket(d.getUTCSeconds()) + '.jpg';
+
+    if (it.dontes === 'new') {
+      out.hibak.push({
+        Hiba_ID: hibaId, HibaSzamVegleges: 'FALSE',
+        Temakor_ID: 'BUR', ElemTipus_ID: LANE_ELEM[it.sav] || '', HibaTipus_ID: 'BUR_KATYU',
+        Ut_ID: it.ut, OldalKod: it.oldal,
+        KezdoSzelveny_m: it.sz, Hossz_m: 0,
+        KeresztmetszetiHely_ID: it.sav || '',
+        GPS_Kezdo: gps,
+        Auto_Ut_ID: it.ut, Auto_OldalKod: it.oldal, Auto_Szelveny_m: it.sz,
+        GeometriaTipus_ID: 'PONT',
+        Prioritas_ID: it.prio, KezelesiMod_ID: PRIO_KEZ[it.prio],
+        Statusz_ID: 'NYITOTT', Leiras: it.leiras,
+        Rogzitette: S.user, RogzitesIdeje: dt, TorlesreJelolve: 'FALSE',
+      });
+    }
+    out.fotok.push({
+      Foto_ID: fotoId, Hiba_ID: hibaId, FotoTipus_ID: 'HIBAFELVETEL',
+      DatumIdo: dt, Felhasznalo_ID: S.user, GPS: gps,
+      Fajl: mappa + '/' + ujNev,
+      Megjegyzes: it.leiras, LetrehozasIdeje: dt,
+      Auto_ReferenciaSzelveny_ID: refSzelvenyId(it.ut, it.oldal, it.sz),
+      Auto_Ut_ID: it.ut, Auto_OldalKod: it.oldal, Auto_Szelveny_m: it.sz,
+      Ut_ID: it.ut, OldalKod: it.oldal, Szelveny_m: it.sz,
+    });
+    const f = S.photos.get(it.fajlnev);
+    if (f) out.files.push({ blob: f, nev: ujNev });
+  }
+
+  $('cRev').classList.add('hide');
+  $('cOut').classList.remove('hide');
+  const uj = out.hibak.length, kapcs = out.fotok.length - uj;
+  const elvetve = S.items.filter(it => it.dontes === 'skip').length;
+  $('outSum').textContent = uj + ' új hiba, ' + kapcs + ' meglévőhöz kapcsolva, ' + elvetve + ' elvetve';
+  $('outFolder').textContent = mappa;
+  $('nHibak').textContent = out.hibak.length;
+  $('nFotok').textContent = out.fotok.length;
+  $('dlCnt').textContent = out.files.length;
+  $('tHibak').value = tsv(HIBAK_COLS, out.hibak);
+  $('tFotok').value = tsv(FOTOK_COLS, out.fotok);
+}
+
+for (const b of document.querySelectorAll('[data-copy]')) {
+  b.onclick = () => {
+    const t = $(b.dataset.copy);
+    t.select();
+    navigator.clipboard.writeText(t.value)
+      .then(() => { b.textContent = 'Másolva ✓'; setTimeout(() => b.textContent = 'Másolás vágólapra', 1600); })
+      .catch(() => { document.execCommand('copy'); });
+  };
+}
+
+$('bDl').onclick = async () => {
+  for (const f of out.files) {
+    const u = URL.createObjectURL(f.blob);
+    const a = document.createElement('a');
+    a.href = u; a.download = f.nev;
+    document.body.appendChild(a); a.click(); a.remove();
+    await new Promise(r => setTimeout(r, 420));
+    setTimeout(() => URL.revokeObjectURL(u), 30000);
+  }
+};
+
+$('bAgain').onclick = () => location.reload();

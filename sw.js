@@ -1,6 +1,6 @@
 /* Offline gyorsítótár. A terepen nincs mindig térerő, ezért az app
    magát és az adatot is lokálisan tartja. */
-const CACHE = 'terep-v1';
+const CACHE = 'terep-v3';
 const FILES = ['./', './index.html', './data.js', './app.js', './ui.js', './manifest.json'];
 
 self.addEventListener('install', e => {

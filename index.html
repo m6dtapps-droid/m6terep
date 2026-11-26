@@ -47,6 +47,16 @@
   .corner b{font-size:19px;color:var(--txt);font-variant-numeric:tabular-nums}
   .cbtn{padding:9px 12px;border-radius:10px;background:rgba(10,12,16,.7);border:1px solid var(--line)}
 
+  /* Fekvo nezetben az exponalo a jobb szelre, fuggolegesen kozepre kerul,
+     hogy a telefont tartó kéz hüvelykujjával elérhető legyen. */
+  @media (orientation:landscape){
+    #shutterWrap{left:auto;right:0;top:0;bottom:0;width:auto;
+      flex-direction:column;justify-content:center;gap:14px;
+      padding:0 calc(14px + env(safe-area-inset-right,0px)) 0 16px}
+    #shutter{margin:0}
+    #prio .box{padding-right:calc(120px + env(safe-area-inset-right,0px))}
+  }
+
   /* ---------- prioritás panel ---------- */
   #prio{position:absolute;inset:0;z-index:5;display:none;flex-direction:column;justify-content:flex-end;
     background:linear-gradient(to top,rgba(8,9,12,.94) 45%,rgba(8,9,12,.25))}
@@ -176,9 +186,11 @@
       <label>Út rögzítése (ha a GPS bizonytalan)</label>
       <select id="fUt"><option value="">automatikus</option></select>
     </div>
+    <button class="big" id="btnCam">Kamera újraindítása</button>
     <button class="big" id="btnDlAll">Összes kép újraletöltése</button>
     <button class="big" id="btnCsv2">CSV export</button>
     <button class="big" id="btnWipe">Nap lezárása — minden törlése</button>
+    <button class="big" id="btnExit" style="margin-top:18px">Kilépés az appból</button>
     <p class="note" id="diag"></p>
   </div>
 </div>
