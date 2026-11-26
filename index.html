@@ -126,6 +126,7 @@
       <span id="sAcc">GPS keresése…</span>
       <span class="pill" id="sPkSrc">—</span>
       <span id="sOff"></span>
+      <span class="pill" id="sUp"></span>
     </div>
   </div>
 
@@ -186,6 +187,25 @@
       <label>Út rögzítése (ha a GPS bizonytalan)</label>
       <select id="fUt"><option value="">automatikus</option></select>
     </div>
+
+    <div class="field">
+      <label>Drive-híd címe (Apps Script /exec)</label>
+      <input id="fUrl" placeholder="https://script.google.com/macros/s/.../exec">
+    </div>
+    <div class="field">
+      <label>Drive-híd jelszó</label>
+      <input id="fTok" placeholder="a scriptben beállított TOKEN">
+    </div>
+    <div class="field">
+      <label>Kép mentése a telefonra is</label>
+      <select id="fDl">
+        <option value="auto">automatikus — csak amíg a Drive-feltöltés nincs beállítva</option>
+        <option value="mindig">mindig (letöltési értesítéssel)</option>
+        <option value="soha">soha</option>
+      </select>
+    </div>
+    <button class="big" id="btnTest">Drive-híd tesztelése</button>
+    <button class="big" id="btnPush">Feltöltés indítása most</button>
     <button class="big" id="btnCam">Kamera újraindítása</button>
     <button class="big" id="btnDlAll">Összes kép újraletöltése</button>
     <button class="big" id="btnCsv2">CSV export</button>

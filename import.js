@@ -25,7 +25,7 @@ const PRIO_KEZ = { ALACSONY: 'MONITORING', KOZEPES: '', MAGAS: 'JAVITANDO' };
 const KOZEL_M = 60;      // ennyin belül ajánlunk meglévő hibát
 
 const S = {
-  items: [], i: 0, photos: new Map(), existing: [],
+  items: [], i: 0, photos: new Map(), existing: [], driveMod: false,
   user: localStorage.getItem('impUser') || '',
   mono: localStorage.getItem('impMono') || 'MM',
 };
@@ -86,6 +86,11 @@ function tsv(cols, objs) {
 function tryEnable() {
   const ok = S.items.length > 0 && $('fUser').value.trim().length > 0;
   $('bStart').disabled = !ok;
+  if (S.driveMod) {
+    $('loadInfo').textContent = S.items.length + ' tétel a Drive-ról' +
+      (S.existing.length ? ' · ' + S.existing.length + ' meglévő hiba betöltve' : '');
+    return;
+  }
   const parosult = S.items.filter(it => S.photos.has(it.fajlnev)).length;
   $('loadInfo').textContent = S.items.length
     ? (S.items.length + ' tétel · ' + parosult + ' fotó párosítva' +
@@ -134,6 +139,80 @@ $('fUser').value = S.user; $('fMono').value = S.mono;
 $('fUser').oninput = e => { S.user = e.target.value.trim(); localStorage.setItem('impUser', S.user); tryEnable(); };
 $('fMono').oninput = e => { S.mono = e.target.value.trim().toUpperCase(); localStorage.setItem('impMono', S.mono); };
 
+/* ===================== Drive-híd ===================== */
+
+S.url = localStorage.getItem('impUrl') || '';
+S.tok = localStorage.getItem('impTok') || '';
+
+async function hid(muvelet, adat, idozites) {
+  const vez = new AbortController();
+  const ido = setTimeout(() => vez.abort(), idozites || 90000);
+  try {
+    const v = await fetch(S.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(Object.assign({ token: S.tok, muvelet }, adat)),
+      signal: vez.signal,
+    });
+    if (!v.ok) throw new Error('HTTP ' + v.status);
+    const j = await v.json();
+    if (j.hiba) throw new Error(j.hiba);
+    return j;
+  } finally { clearTimeout(ido); }
+}
+
+$('iUrl').value = S.url; $('iTok').value = S.tok;
+$('iUrl').oninput = e => { S.url = e.target.value.trim(); localStorage.setItem('impUrl', S.url); };
+$('iTok').oninput = e => { S.tok = e.target.value.trim(); localStorage.setItem('impTok', S.tok); };
+
+$('bDrive').onclick = async () => {
+  if (S.url.length < 10 || !S.tok) { alert('Előbb a Drive-híd címe és jelszava kell.'); return; }
+  $('bDrive').disabled = true;
+  $('bDrive').textContent = 'Betöltés…';
+  try {
+    const j = await hid('lista', {});
+    S.items = j.tetelek.map(r => ({
+      uuid: r.uuid, ido: r.ido, mono: r.monogram || S.mono,
+      ut: r.ut_id, oldal: r.oldalkod === '' ? null : parseInt(r.oldalkod, 10),
+      sz: r.szelveny_m === '' ? null : Math.round(parseFloat(r.szelveny_m)),
+      lat: r.lat, lon: r.lon, acc: r.pontossag_m,
+      prio: r.prioritas || 'KOZEPES', sav: r.keresztmetszeti_hely || '',
+      pkBiztos: String(r.pk_biztos) === '1', pkForras: r.pk_forras || '',
+      fajlnev: r.fajlnev, fileId: r.file_id, sor: parseInt(r._sor, 10),
+      leiras: (r.prioritas === 'ALACSONY') ? 'Kátyúkezdemény' : 'Kátyú',
+      dontes: null, hibaId: null,
+    }));
+    S.driveMod = true;
+    if (S.items.length && S.items[0].mono) { S.mono = S.items[0].mono; $('fMono').value = S.mono; }
+    tryEnable();
+    if (!S.items.length) alert('Nincs feldolgozatlan tétel a Drive-on.');
+  } catch (e) {
+    alert('Nem sikerült: ' + (e.message || e));
+  } finally {
+    $('bDrive').disabled = false;
+    $('bDrive').textContent = 'Betöltés Drive-ból';
+  }
+};
+
+/** Egy tétel képe: Drive-ból base64-ként, vagy a helyben kijelölt fájlból. */
+const kepGyorsito = new Map();
+async function kepUrl(it) {
+  if (kepGyorsito.has(it.uuid)) return kepGyorsito.get(it.uuid);
+  let url = null;
+  if (it.fileId) {
+    const j = await hid('kep', { file_id: it.fileId });
+    const bin = atob(j.adat);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    url = URL.createObjectURL(new Blob([arr], { type: j.mime || 'image/jpeg' }));
+  } else {
+    const f = S.photos.get(it.fajlnev);
+    if (f) url = URL.createObjectURL(f);
+  }
+  kepGyorsito.set(it.uuid, url);
+  return url;
+}
+
 /* ===================== átnézés ===================== */
 
 $('bStart').onclick = () => { S.i = 0; $('cLoad').classList.add('hide'); $('cRev').classList.remove('hide'); mutat(); };
@@ -146,10 +225,13 @@ function mutat() {
 
   $('progBar').style.width = (100 * S.i / S.items.length) + '%';
 
-  if (objUrl) URL.revokeObjectURL(objUrl);
-  const ph = S.photos.get(it.fajlnev);
-  if (ph) { objUrl = URL.createObjectURL(ph); $('revImg').src = objUrl; }
-  else { $('revImg').removeAttribute('src'); }
+  $('revImg').removeAttribute('src');
+  kepUrl(it).then(u => {
+    // közben továbbléphetett a felhasználó, csak az aktuálisat rajzoljuk
+    if (S.items[S.i] === it && u) $('revImg').src = u;
+  }).catch(() => { /* a hiányzó képet a kv blokk jelzi */ });
+  if (S.items[S.i + 1]) kepUrl(S.items[S.i + 1]).catch(() => {});
+  const ph = it.fileId || S.photos.has(it.fajlnev);
 
   const d = new Date(it.ido);
   $('revKv').innerHTML =
@@ -238,13 +320,19 @@ function azonosito(it) {
   return s;
 }
 
-const out = { hibak: [], fotok: [], files: [] };
+const out = { hibak: [], fotok: [], files: [], moves: [], skips: [] };
 
 function kesz() {
-  out.hibak = []; out.fotok = []; out.files = [];
+  out.hibak = []; out.fotok = []; out.files = []; out.moves = []; out.skips = [];
   const keptek = S.items.filter(it => it.dontes === 'new' || it.dontes === 'exist');
   const nap = keptek.length ? fmtDate(new Date(keptek[0].ido)) : fmtDate(new Date());
-  const mappa = 'Fotok_Images/' + nap + '_' + S.mono + '_Hibafelvétel';
+  const mappaNev = nap + '_' + S.mono + '_Hibafelvétel';
+  const mappa = 'Fotok_Images/' + mappaNev;
+  for (const it of S.items) {
+    if (it.dontes === 'skip' && it.fileId) {
+      out.skips.push({ file_id: it.fileId, sor: it.sor, allapot: 'elvetve' });
+    }
+  }
 
   for (const it of keptek) {
     const d = new Date(it.ido);
@@ -280,6 +368,7 @@ function kesz() {
     });
     const f = S.photos.get(it.fajlnev);
     if (f) out.files.push({ blob: f, nev: ujNev });
+    if (it.fileId) out.moves.push({ file_id: it.fileId, sor: it.sor, cel_mappa: mappaNev, cel_nev: ujNev });
   }
 
   $('cRev').classList.add('hide');
@@ -288,6 +377,10 @@ function kesz() {
   const elvetve = S.items.filter(it => it.dontes === 'skip').length;
   $('outSum').textContent = uj + ' új hiba, ' + kapcs + ' meglévőhöz kapcsolva, ' + elvetve + ' elvetve';
   $('outFolder').textContent = mappa;
+  $('outFolder2').textContent = mappa;
+  $('mvCnt').textContent = out.moves.length;
+  $('outDrive').classList.toggle('hide', !S.driveMod);
+  $('outKezi').classList.toggle('hide', S.driveMod);
   $('nHibak').textContent = out.hibak.length;
   $('nFotok').textContent = out.fotok.length;
   $('dlCnt').textContent = out.files.length;
@@ -313,6 +406,26 @@ $('bDl').onclick = async () => {
     document.body.appendChild(a); a.click(); a.remove();
     await new Promise(r => setTimeout(r, 420));
     setTimeout(() => URL.revokeObjectURL(u), 30000);
+  }
+};
+
+$('bMove').onclick = async () => {
+  const tetelek = out.moves.concat(out.skips);
+  if (!tetelek.length) { $('mvStat').textContent = 'Nincs áthelyezendő kép.'; return; }
+  $('bMove').disabled = true;
+  $('mvStat').textContent = 'Áthelyezés folyamatban…';
+  try {
+    const j = await hid('veglegesit', { tetelek });
+    const jo = j.eredmeny.filter(r => r.ok).length;
+    const rossz = j.eredmeny.filter(r => !r.ok);
+    $('mvStat').innerHTML = jo + ' tétel rendben.' +
+      (rossz.length ? ' <span style="color:var(--bad)">' + rossz.length + ' sikertelen: ' +
+        rossz.map(r => r.hiba).join('; ') + '</span>'
+        : ' A képek a helyükön vannak, mehet a sorok beillesztése.');
+    if (!rossz.length) $('bMove').textContent = 'Áthelyezve ✓';
+  } catch (e) {
+    $('mvStat').textContent = 'Nem sikerült: ' + (e.message || e);
+    $('bMove').disabled = false;
   }
 };
 

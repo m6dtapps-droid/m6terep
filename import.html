@@ -73,11 +73,25 @@ valamint a Drive-ba másolható, átnevezett képeket készít. Semmit nem küld
 <div class="card" id="cLoad">
   <div class="row">
     <div class="f">
-      <label>1 · Terepi CSV</label>
+      <label>Drive-híd címe (Apps Script /exec)</label>
+      <input id="iUrl" placeholder="https://script.google.com/macros/s/.../exec">
+    </div>
+    <div class="f">
+      <label>Drive-híd jelszó</label>
+      <input id="iTok" placeholder="a scriptben beállított TOKEN">
+    </div>
+    <div class="f" style="flex:0 0 auto">
+      <button class="btn pri" id="bDrive">Betöltés Drive-ból</button>
+    </div>
+  </div>
+  <p class="note" style="margin:12px 0 4px">Vagy kézzel, ha a Drive-híd nincs beállítva:</p>
+  <div class="row">
+    <div class="f">
+      <label>Terepi CSV</label>
       <input type="file" id="fCsv" accept=".csv,text/csv">
     </div>
     <div class="f">
-      <label>2 · Fotók (mind kijelölve)</label>
+      <label>Fotók (mind kijelölve)</label>
       <input type="file" id="fJpg" accept="image/jpeg" multiple>
     </div>
   </div>
@@ -148,14 +162,22 @@ valamint a Drive-ba másolható, átnevezett képeket készít. Semmit nem küld
 <div class="card hide" id="cOut">
   <h1 style="margin-bottom:12px">Kész — <span id="outSum"></span></h1>
 
-  <p class="step" data-n="1"><b>Hozd létre a mappát</b> a Drive-on:
-    <code id="outFolder"></code> az app adatmappáján belül
-    (<code>appsheet/data/M6TolnAPP-3899959/</code>).</p>
+  <div id="outDrive">
+    <p class="step" data-n="1"><b>Képek áthelyezése</b> a TolnAPP képmappájába, végleges néven:
+      <code id="outFolder2"></code>. Ezt a Drive-híd végzi, nem kell letöltened semmit.</p>
+    <button class="btn pri" id="bMove">Áthelyezés most (<span id="mvCnt">0</span> kép)</button>
+    <p class="note" id="mvStat" style="margin-top:10px"></p>
+  </div>
 
-  <p class="step" data-n="2"><b>Töltsd le az átnevezett képeket</b> és másold be ebbe a mappába.</p>
-  <button class="btn" id="bDl">Képek letöltése átnevezve (<span id="dlCnt">0</span>)</button>
+  <div id="outKezi" class="hide">
+    <p class="step" data-n="1"><b>Hozd létre a mappát</b> a Drive-on:
+      <code id="outFolder"></code> az app adatmappáján belül
+      (<code>appsheet/data/M6TolnAPP-3899959/</code>).</p>
+    <p class="step" data-n="2"><b>Töltsd le az átnevezett képeket</b> és másold be ebbe a mappába.</p>
+    <button class="btn" id="bDl">Képek letöltése átnevezve (<span id="dlCnt">0</span>)</button>
+  </div>
 
-  <p class="step" data-n="3" style="margin-top:18px"><b>Illeszd be a sorokat</b> a Google Sheetbe.
+  <p class="step" data-n="2" style="margin-top:18px"><b>Illeszd be a sorokat</b> a Google Sheetbe.
     Kattints a <code>Hibak</code> lap első <i>üres</i> sorának A oszlopába, és nyomj <kbd>Ctrl</kbd>+<kbd>V</kbd>-t.
     Ugyanígy a <code>Fotok</code> lapon.</p>
 
