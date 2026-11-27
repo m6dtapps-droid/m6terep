@@ -1,5 +1,9 @@
-/* Terepi anyag → TolnAPP importáló. Minden a böngészőben fut, semmi nem megy ki. */
+/* Terepi anyag → TolnAPP importáló. Minden a böngészőben fut, semmi nem megy ki.
+   Az egész modul saját hatókörben fut: az import.html az app.js-t is betölti,
+   és a közös globális térben egy névütközés néma halált okoz — a fájl egyetlen
+   sora sem fut le. Ez egyszer már megtörtént a 'ket' segédfüggvénnyel. */
 'use strict';
+(function () {
 
 const G = window.TerepGeo;
 G.decodeData(window.SZELVENY_DATA);
@@ -56,10 +60,10 @@ function parseCsv(txt) {
 
 /* ===================== segédek ===================== */
 
-const ket = n => String(n).padStart(2, '0');
-const fmtDt = d => d.getFullYear() + '-' + ket(d.getMonth() + 1) + '-' + ket(d.getDate()) + ' ' +
-  ket(d.getHours()) + ':' + ket(d.getMinutes()) + ':' + ket(d.getSeconds());
-const fmtDate = d => d.getFullYear() + '-' + ket(d.getMonth() + 1) + '-' + ket(d.getDate());
+const pad2 = n => String(n).padStart(2, '0');
+const fmtDt = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' +
+  pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+const fmtDate = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
 
 /** A legközelebbi tényleges Szelvenyek sor azonosítója, pl. M6_2_99400. */
 function refSzelvenyId(ut, pk, sz) {
@@ -214,7 +218,21 @@ for (const id of ['iUrl', 'iTok']) {
 }
 window.addEventListener('pagehide', hidMentes);
 
+/** A Drive-híd címének alapellenőrzése. Hamarabb és érthetőbben szól,
+    mint a hálózati hiba, amit egy rossz cím okozna. */
+function cimRendben() {
+  if (!S.url) { allapot('Nincs megadva a Drive-híd címe.', 'hiba'); return false; }
+  if (!S.url.startsWith('https://script.google.com/') || !S.url.endsWith('/exec')) {
+    allapot('A Drive-híd címe nem jó. A teljes, <code>/exec</code> végű cím kell, ' +
+      'nem a script azonosítója. Most ez van beírva: <code>' + S.url + '</code>', 'hiba');
+    return false;
+  }
+  if (!S.tok) { allapot('Hiányzik a Drive-híd jelszava.', 'hiba'); return false; }
+  return true;
+}
+
 $('bPing').onclick = async () => {
+  if (!cimRendben()) return;
   allapot('Kapcsolat tesztelése…');
   try {
     const j = await hid('teszt', {}, 25000);
@@ -231,12 +249,7 @@ $('bPing').onclick = async () => {
 };
 
 $('bDrive').onclick = async () => {
-  if (!S.url.startsWith('https://script.google.com/') || !S.url.endsWith('/exec')) {
-    allapot('A Drive-híd címe nem jó. A teljes /exec végű cím kell, nem a script azonosítója. ' +
-      'Most ez van beírva: <code>' + (S.url || '(üres)') + '</code>', 'hiba');
-    return;
-  }
-  if (!S.tok) { allapot('Hiányzik a Drive-híd jelszava.', 'hiba'); return; }
+  if (!cimRendben()) return;
   allapot('Betöltés a Drive-ról…');
   $('bDrive').disabled = true;
   $('bDrive').textContent = 'Betöltés…';
@@ -412,7 +425,7 @@ function kesz() {
     const fotoId = azonosito(it);
     const hibaId = it.dontes === 'exist' ? it.hibaId : fotoId;
     const gps = it.lat + ', ' + it.lon;
-    const ujNev = fotoId + '.Fajl.' + ket(d.getUTCHours()) + ket(d.getUTCMinutes()) + ket(d.getUTCSeconds()) + '.jpg';
+    const ujNev = fotoId + '.Fajl.' + pad2(d.getUTCHours()) + pad2(d.getUTCMinutes()) + pad2(d.getUTCSeconds()) + '.jpg';
 
     if (it.dontes === 'new') {
       out.hibak.push({
@@ -509,3 +522,5 @@ $('bMove').onclick = async () => {
 };
 
 $('bAgain').onclick = () => location.reload();
+
+})();
