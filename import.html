@@ -97,11 +97,11 @@ valamint a Drive-ba másolható, átnevezett képeket készít. Semmit nem küld
   </div>
   <div class="row" style="margin-top:14px">
     <div class="f">
-      <label>Rögzítette — Felhasznalo_ID</label>
-      <input id="fUser" placeholder="pl. 3367d092">
+      <label>Rögzítők — monogram = Felhasznalo_ID, vesszővel elválasztva</label>
+      <input id="fUser" placeholder="MM=3367d092, XY=a1b2c3d4">
     </div>
     <div class="f">
-      <label>Monogram</label>
+      <label>Alapértelmezett monogram</label>
       <input id="fMono" placeholder="MM">
     </div>
     <div class="f">
@@ -109,9 +109,11 @@ valamint a Drive-ba másolható, átnevezett képeket készít. Semmit nem küld
       <input type="file" id="fHibak" accept=".csv,text/csv">
     </div>
   </div>
-  <div class="row" style="margin-top:16px">
+  <div id="loadInfo" class="note" style="margin-top:14px;padding:11px 13px;border-radius:10px;
+       border:1px solid var(--line);background:#0e1116"></div>
+  <div class="row" style="margin-top:14px">
     <button class="btn pri" id="bStart" disabled>Átnézés indítása</button>
-    <span id="loadInfo" class="note"></span>
+    <button class="btn" id="bPing">Kapcsolat tesztelése</button>
   </div>
 </div>
 

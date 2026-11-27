@@ -83,16 +83,45 @@ function tsv(cols, objs) {
 
 /* ===================== betöltés ===================== */
 
+/** "MM=3367d092, XY=a1b2c3d4" -> {MM:'3367d092', XY:'a1b2c3d4'} */
+function userTerkep() {
+  const m = {};
+  for (const resz of String(S.user).split(',')) {
+    const p = resz.split('=');
+    if (p.length === 2 && p[0].trim() && p[1].trim()) {
+      m[p[0].trim().toUpperCase()] = p[1].trim();
+    }
+  }
+  return m;
+}
+
+/** Egy tétel rögzítőjének azonosítója a monogramja alapján. */
+function userId(it) {
+  const m = userTerkep();
+  const mono = String(it.mono || S.mono).toUpperCase();
+  if (m[mono]) return m[mono];
+  const ertekek = Object.values(m);
+  // ha csak egy rögzítő van megadva, az legyen az alapértelmezés
+  return ertekek.length === 1 ? ertekek[0] : '';
+}
+
 function tryEnable() {
-  const ok = S.items.length > 0 && $('fUser').value.trim().length > 0;
-  $('bStart').disabled = !ok;
+  /* Az átnézés csak a tételeken múlik. A rögzítő-azonosítók hiánya nem blokkol,
+     csak a végén figyelmeztet — különben úgy tűnik, hogy a betöltés nem sikerült. */
+  $('bStart').disabled = S.items.length === 0;
+  const nincsUser = Object.keys(userTerkep()).length === 0;
   if (S.driveMod) {
-    $('loadInfo').textContent = S.items.length + ' tétel a Drive-ról' +
-      (S.existing.length ? ' · ' + S.existing.length + ' meglévő hiba betöltve' : '');
+    allapot('<b>' + S.items.length + ' tétel betöltve a Drive-ról.</b>' +
+      (S.existing.length ? ' · ' + S.existing.length + ' meglévő hiba' : '') +
+      (nincsUser ? ' <span style="color:var(--warn)">Rögzítő-azonosító még nincs megadva — ' +
+        'a Rögzítette oszlop üres marad.</span>' : ''), 'ok');
     return;
   }
   const parosult = S.items.filter(it => S.photos.has(it.fajlnev)).length;
-  $('loadInfo').textContent = S.items.length
+  if (S.items.length) allapot(S.items.length + ' tétel · ' + parosult + ' fotó párosítva' +
+       (parosult < S.items.length ? ' · ' + (S.items.length - parosult) + ' fotó hiányzik!' : '') +
+       (S.existing.length ? ' · ' + S.existing.length + ' meglévő hiba betöltve' : ''), 'ok');
+  const _regi = S.items.length
     ? (S.items.length + ' tétel · ' + parosult + ' fotó párosítva' +
        (parosult < S.items.length ? ' · ' + (S.items.length - parosult) + ' fotó hiányzik!' : '') +
        (S.existing.length ? ' · ' + S.existing.length + ' meglévő hiba betöltve' : ''))
@@ -141,6 +170,13 @@ $('fMono').oninput = e => { S.mono = e.target.value.trim().toUpperCase(); localS
 
 /* ===================== Drive-híd ===================== */
 
+/** Jól látható állapotüzenet a betöltési dobozban. Alert helyett, mert az
+    felugró ablakot nyit, és könnyű átsiklani fölötte. */
+function allapot(szoveg, fajta) {
+  const szin = fajta === 'hiba' ? 'var(--bad)' : (fajta === 'ok' ? 'var(--ok)' : 'var(--dim)');
+  $('loadInfo').innerHTML = '<span style="color:' + szin + '">' + szoveg + '</span>';
+}
+
 S.url = localStorage.getItem('impUrl') || '';
 S.tok = localStorage.getItem('impTok') || '';
 
@@ -162,11 +198,36 @@ async function hid(muvelet, adat, idozites) {
 }
 
 $('iUrl').value = S.url; $('iTok').value = S.tok;
-$('iUrl').oninput = e => { S.url = e.target.value.trim(); localStorage.setItem('impUrl', S.url); };
+$('iUrl').oninput = e => {
+  S.url = e.target.value.trim().replace(/^["'<]+|["'>]+$/g, '');
+  localStorage.setItem('impUrl', S.url);
+};
 $('iTok').oninput = e => { S.tok = e.target.value.trim(); localStorage.setItem('impTok', S.tok); };
 
+$('bPing').onclick = async () => {
+  allapot('Kapcsolat tesztelése…');
+  try {
+    const j = await hid('teszt', {}, 25000);
+    if (j.staging || j.kepek) {
+      allapot('Kapcsolat rendben. staging: <b>' + (j.staging || '?') + '</b> · képek: <b>' +
+        (j.kepek || '?') + '</b> · naplóban ' + (j.naplo_sorok === undefined ? '?' : j.naplo_sorok) +
+        ' sor.', 'ok');
+    } else {
+      allapot('A híd válaszolt (régebbi Code.gs van telepítve, az nem írja ki a mappaneveket).', 'ok');
+    }
+  } catch (e) {
+    allapot('Nem sikerült: ' + (e.message || e), 'hiba');
+  }
+};
+
 $('bDrive').onclick = async () => {
-  if (S.url.length < 10 || !S.tok) { alert('Előbb a Drive-híd címe és jelszava kell.'); return; }
+  if (!S.url.startsWith('https://script.google.com/') || !S.url.endsWith('/exec')) {
+    allapot('A Drive-híd címe nem jó. A teljes /exec végű cím kell, nem a script azonosítója. ' +
+      'Most ez van beírva: <code>' + (S.url || '(üres)') + '</code>', 'hiba');
+    return;
+  }
+  if (!S.tok) { allapot('Hiányzik a Drive-híd jelszava.', 'hiba'); return; }
+  allapot('Betöltés a Drive-ról…');
   $('bDrive').disabled = true;
   $('bDrive').textContent = 'Betöltés…';
   try {
@@ -185,9 +246,10 @@ $('bDrive').onclick = async () => {
     S.driveMod = true;
     if (S.items.length && S.items[0].mono) { S.mono = S.items[0].mono; $('fMono').value = S.mono; }
     tryEnable();
-    if (!S.items.length) alert('Nincs feldolgozatlan tétel a Drive-on.');
+    if (!S.items.length) allapot('A Drive-híd válaszolt, de nincs feldolgozatlan tétel. ' +
+      '(Amit már korábban véglegesítettél, az nem jön elő újra.)', 'ok');
   } catch (e) {
-    alert('Nem sikerült: ' + (e.message || e));
+    allapot('Nem sikerült: ' + (e.message || e), 'hiba');
   } finally {
     $('bDrive').disabled = false;
     $('bDrive').textContent = 'Betöltés Drive-ból';
@@ -354,12 +416,12 @@ function kesz() {
         GeometriaTipus_ID: 'PONT',
         Prioritas_ID: it.prio, KezelesiMod_ID: PRIO_KEZ[it.prio],
         Statusz_ID: 'NYITOTT', Leiras: it.leiras,
-        Rogzitette: S.user, RogzitesIdeje: dt, TorlesreJelolve: 'FALSE',
+        Rogzitette: userId(it), RogzitesIdeje: dt, TorlesreJelolve: 'FALSE',
       });
     }
     out.fotok.push({
       Foto_ID: fotoId, Hiba_ID: hibaId, FotoTipus_ID: 'HIBAFELVETEL',
-      DatumIdo: dt, Felhasznalo_ID: S.user, GPS: gps,
+      DatumIdo: dt, Felhasznalo_ID: userId(it), GPS: gps,
       Fajl: mappa + '/' + ujNev,
       Megjegyzes: it.leiras, LetrehozasIdeje: dt,
       Auto_ReferenciaSzelveny_ID: refSzelvenyId(it.ut, it.oldal, it.sz),
@@ -376,6 +438,13 @@ function kesz() {
   const uj = out.hibak.length, kapcs = out.fotok.length - uj;
   const elvetve = S.items.filter(it => it.dontes === 'skip').length;
   $('outSum').textContent = uj + ' új hiba, ' + kapcs + ' meglévőhöz kapcsolva, ' + elvetve + ' elvetve';
+  const nincsId = [...new Set(keptek.filter(it => !userId(it)).map(it => it.mono))];
+  if (nincsId.length) {
+    $('outSum').insertAdjacentHTML('afterend',
+      '<p class="note" style="color:var(--warn)">Ezekhez a monogramokhoz nincs Felhasznalo_ID, ' +
+      'ezért a Rögzítette oszlop üresen marad: <b>' + nincsId.join(', ') + '</b>. ' +
+      'Vedd fel őket a rögzítők mezőbe és töltsd be újra.</p>');
+  }
   $('outFolder').textContent = mappa;
   $('outFolder2').textContent = mappa;
   $('mvCnt').textContent = out.moves.length;
