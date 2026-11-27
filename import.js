@@ -198,11 +198,21 @@ async function hid(muvelet, adat, idozites) {
 }
 
 $('iUrl').value = S.url; $('iTok').value = S.tok;
-$('iUrl').oninput = e => {
-  S.url = e.target.value.trim().replace(/^["'<]+|["'>]+$/g, '');
+
+/** Mentés minden értelmes alkalommal: gépelésre, beillesztésre, mezőelhagyásra
+    és oldalelhagyásra is. Egyetlen elmaradt esemény se vesszen el vele. */
+function hidMentes() {
+  S.url = $('iUrl').value.trim().replace(/^["'<]+|["'>]+$/g, '');
+  S.tok = $('iTok').value.trim();
   localStorage.setItem('impUrl', S.url);
-};
-$('iTok').oninput = e => { S.tok = e.target.value.trim(); localStorage.setItem('impTok', S.tok); };
+  localStorage.setItem('impTok', S.tok);
+}
+for (const id of ['iUrl', 'iTok']) {
+  for (const ev of ['input', 'change', 'paste', 'blur']) {
+    $(id).addEventListener(ev, () => setTimeout(hidMentes, 0));
+  }
+}
+window.addEventListener('pagehide', hidMentes);
 
 $('bPing').onclick = async () => {
   allapot('Kapcsolat tesztelése…');
