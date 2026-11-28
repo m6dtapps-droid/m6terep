@@ -116,6 +116,8 @@ const Pos = {
   ut: null, pk: null, szelveny: null, tavolsag: null,
   pkForras: 'auto',       // 'auto' | 'kezi'
   utForras: 'auto',
+  utJeloltek: [],         // [{ut, nev, tavolsag}] — a közeli utak felkínáláshoz
+  utFigyelmeztet: false,  // kézi út, de távol vagyunk tőle vagy más van közelebb
   pkLock: null,           // kézi pálya
   utLock: null,           // kézi út
   _pkStabil: null, _pkOta: 0,
@@ -128,6 +130,9 @@ const MOZGAS_MIN_M = 15;      // ennyit kell menni, hogy az irány értelmes leg
 const ALL_SEBESSEG = 1.0;     // m/s alatt állónak tekintjük
 const ELOZO_MAX_MS = 60000;   // ennél régebbi fixből nem vezetünk le irányt
 const IRANY_MAX_MS = 300000;  // ennyi után az utolsó irány sem megbízható
+const UT_AJANLAS_M = 250;     // ezen belül kínálunk fel másik utat választásra
+const UT_FIGYELMEZTET_M = 50; // a kézzel választott úttól ennyire már jelzünk
+const UT_ELENGED_M = 150;     // ennél távolabb a kézi választást elengedjük
 
 /**
  * Új GPS-fix feldolgozása. Ez a függvény dönti el az utat, a pályát és a szelvényt.
@@ -171,30 +176,61 @@ function updatePosition(fix) {
   const regiFix = !Pos._utolsoFixTs || (now - Pos._utolsoFixTs) > ELOZO_MAX_MS;
   Pos._utolsoFixTs = now;
 
-  /* --- jelöltek minden vonalra --- */
+  /* --- jelöltek MINDEN vonalra, a kézi választástól függetlenül: tudnunk kell,
+     van-e közelebb másik út, különben nem tudunk figyelmeztetni --- */
   const cands = [];
   for (const L of LINES) {
-    if (Pos.utLock && L.ut !== Pos.utLock) continue;
     const p = projectToLine(L, lat, lon);
     if (p) cands.push({ L, p });
   }
   if (!cands.length) {
     Pos.ut = null; Pos.pk = null; Pos.szelveny = null; Pos.tavolsag = null;
+    Pos.utJeloltek = [];
     return;
   }
-
-  /* --- út: a legközelebbi, de váltáshoz érdemi különbség kell (hiszterézis) --- */
   cands.sort((a, b) => a.p.dist - b.p.dist);
-  let ut = cands[0].L.ut;
-  if (!Pos.utLock && Pos.ut) {
-    const regi = cands.find(c => c.L.ut === Pos.ut);
-    // csak akkor váltunk utat, ha az új legalább 30 méterrel közelebb van
-    if (regi && regi.p.dist < cands[0].p.dist + 30) ut = Pos.ut;
+
+  /* utanként a legközelebbi találat, távolság szerint — ebből lesz a felkínált lista */
+  const utTav = new Map();
+  for (const c of cands) {
+    if (!utTav.has(c.L.ut) || c.p.dist < utTav.get(c.L.ut)) utTav.set(c.L.ut, c.p.dist);
   }
+  Pos.utJeloltek = [...utTav.entries()]
+    .filter(([, d]) => d <= UT_AJANLAS_M)
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, 3)
+    .map(([ut, d]) => ({ ut, nev: UTNEV[ut] || ut, tavolsag: d }));
+
+  /* --- út választása --- */
+  let ut;
+  Pos.utFigyelmeztet = false;
+
+  if (Pos.utLock) {
+    const zarTav = utTav.has(Pos.utLock) ? utTav.get(Pos.utLock) : Infinity;
+    if (zarTav > UT_ELENGED_M) {
+      // messze kerültünk a kézzel választott úttól: visszaadjuk az automatikának
+      Pos.utLock = null;
+    } else {
+      ut = Pos.utLock;
+      // figyelmeztetés, ha már távol vagyunk tőle, vagy ha másik út közelebb van
+      Pos.utFigyelmeztet = zarTav > UT_FIGYELMEZTET_M ||
+        (Pos.utJeloltek.length > 0 && Pos.utJeloltek[0].ut !== Pos.utLock);
+    }
+  }
+
+  if (!ut) {
+    ut = cands[0].L.ut;
+    if (Pos.ut) {
+      const regi = utTav.has(Pos.ut) ? utTav.get(Pos.ut) : Infinity;
+      // csak akkor váltunk magától, ha az új legalább 30 méterrel közelebb van
+      if (regi < utTav.get(ut) + 30) ut = Pos.ut;
+    }
+  }
+
   Pos.ut = ut;
   Pos.utForras = Pos.utLock ? 'kezi' : 'auto';
 
-  const utCands = cands.filter(c => c.L.ut === ut);
+  const utCands = cands.filter(c => c.L.ut === Pos.ut);
   const byPk = {};
   for (const c of utCands) byPk[c.L.pk] = c;
 
@@ -257,6 +293,18 @@ function pkAuto() {
   Pos.pkForras = 'auto';
 }
 
+/** Kézi útválasztás. Ragad, amíg el nem távolodunk tőle (UT_ELENGED_M). */
+function utValaszt(ut) {
+  Pos.utLock = ut || null;
+  Pos.utForras = ut ? 'kezi' : 'auto';
+  if (ut) { Pos.ut = ut; Pos.pkLock = null; }   // új úton a pálya újra automatikus
+}
+
+function utAuto() {
+  Pos.utLock = null;
+  Pos.utForras = 'auto';
+}
+
 /* ===================== formázás ===================== */
 
 function szelvenyStr(m) {
@@ -290,7 +338,7 @@ function idoFajl(d) {
 }
 
 window.TerepGeo = {
-  decodeData, updatePosition, Pos, pkValt, pkAuto, pkMegbizhato,
+  decodeData, updatePosition, Pos, pkValt, pkAuto, pkMegbizhato, utValaszt, utAuto,
   szelvenyStr, pkStr, utStr, idoStr, idoFajl, haversine, LINES,
   get UTNEV() { return UTNEV; },
 };

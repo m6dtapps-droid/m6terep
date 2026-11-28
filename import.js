@@ -27,6 +27,8 @@ const FOTOK_COLS = ['Foto_ID', 'Hiba_ID', 'Megfigyeles_ID', 'Objektum_ID', 'Beja
 const LANE_ELEM = { ELOZO_SAV: 'A-1', HALADO_SAV: 'A-2', LEALLO_SAV: 'A-3' };
 const PRIO_KEZ = { ALACSONY: 'MONITORING', KOZEPES: '', MAGAS: 'JAVITANDO' };
 const KOZEL_M = 60;      // ennyin belül ajánlunk meglévő hibát
+const TIPUS_GEOM = { BUR_KATYU: 'PONT', BUR_SULLYEDES: 'VONAL', BUR_EGYENETLENSEG: 'VONAL' };
+const TIPUS_NEV = { BUR_KATYU: 'Kátyú', BUR_SULLYEDES: 'Süllyedés', BUR_EGYENETLENSEG: 'Egyenetlen szakasz' };
 
 const S = {
   items: [], i: 0, photos: new Map(), existing: [], driveMod: false,
@@ -59,6 +61,13 @@ function parseCsv(txt) {
 }
 
 /* ===================== segédek ===================== */
+
+/** A Leiras mező alapértéke a típusból és a prioritásból. Felülírható. */
+function alapLeiras(tipus, prio, statusz) {
+  if (statusz === 'LEZART') return (TIPUS_NEV[tipus] || 'Hiba') + ' — javítva';
+  if (tipus === 'BUR_KATYU') return prio === 'ALACSONY' ? 'Kátyúkezdemény' : 'Kátyú';
+  return TIPUS_NEV[tipus] || 'Burkolati hiba';
+}
 
 const pad2 = n => String(n).padStart(2, '0');
 const fmtDt = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' +
@@ -99,8 +108,11 @@ function userTerkep() {
   return m;
 }
 
-/** Egy tétel rögzítőjének azonosítója a monogramja alapján. */
+/** Egy tétel rögzítőjének azonosítója.
+    Elsősorban a felvétellel érkező felhasznalo_id — az új appból ez már
+    közvetlenül jön. A monogram-párosítás csak a régebbi tételekhez kell. */
 function userId(it) {
+  if (it.felhasznaloId) return it.felhasznaloId;
   const m = userTerkep();
   const mono = String(it.mono || S.mono).toUpperCase();
   if (m[mono]) return m[mono];
@@ -113,7 +125,7 @@ function tryEnable() {
   /* Az átnézés csak a tételeken múlik. A rögzítő-azonosítók hiánya nem blokkol,
      csak a végén figyelmeztet — különben úgy tűnik, hogy a betöltés nem sikerült. */
   $('bStart').disabled = S.items.length === 0;
-  const nincsUser = Object.keys(userTerkep()).length === 0;
+  const nincsUser = S.items.some(it => !userId(it));
   if (S.driveMod) {
     allapot('<b>' + S.items.length + ' tétel betöltve a Drive-ról.</b>' +
       (S.existing.length ? ' · ' + S.existing.length + ' meglévő hiba' : '') +
@@ -140,10 +152,13 @@ $('fCsv').onchange = e => {
       ut: r.ut_id, oldal: r.oldalkod === '' ? null : parseInt(r.oldalkod, 10),
       sz: r.szelveny_m === '' ? null : parseInt(r.szelveny_m, 10),
       lat: r.lat, lon: r.lon, acc: r.pontossag_m,
-      prio: r.prioritas || 'KOZEPES', sav: r.sav || '',
+      prio: r.prioritas || 'KOZEPES', sav: r.keresztmetszeti_hely || r.sav || '',
       pkBiztos: r.pk_biztos === '1', pkForras: r.pk_forras || '',
       fajlnev: r.fajlnev,
-      leiras: (r.prioritas === 'ALACSONY') ? 'Kátyúkezdemény' : 'Kátyú',
+      tipus: r.hibatipus_valasztott || r.hibatipus || 'BUR_KATYU',
+      statusz: r.statusz || 'NYITOTT',
+      felhasznaloId: r.felhasznalo_id || '',
+      leiras: alapLeiras(r.hibatipus_valasztott || r.hibatipus, r.prioritas, r.statusz),
       dontes: null, hibaId: null,
     }));
     if (S.items.length && S.items[0].mono) { S.mono = S.items[0].mono; $('fMono').value = S.mono; }
@@ -263,7 +278,10 @@ $('bDrive').onclick = async () => {
       prio: r.prioritas || 'KOZEPES', sav: r.keresztmetszeti_hely || '',
       pkBiztos: String(r.pk_biztos) === '1', pkForras: r.pk_forras || '',
       fajlnev: r.fajlnev, fileId: r.file_id, sor: parseInt(r._sor, 10),
-      leiras: (r.prioritas === 'ALACSONY') ? 'Kátyúkezdemény' : 'Kátyú',
+      tipus: r.hibatipus_valasztott || r.hibatipus || 'BUR_KATYU',
+      statusz: r.statusz || 'NYITOTT',
+      felhasznaloId: r.felhasznalo_id || '',
+      leiras: alapLeiras(r.hibatipus_valasztott || r.hibatipus, r.prioritas, r.statusz),
       dontes: null, hibaId: null,
     }));
     S.driveMod = true;
@@ -331,7 +349,8 @@ function mutat() {
   $('eUt').value = it.ut || '';
   $('eOldal').value = String(it.oldal == null ? 0 : it.oldal);
   $('eSz').value = it.sz == null ? '' : it.sz;
-  $('ePrio').value = it.prio;
+  $('ePrio').value = it.statusz === 'LEZART' ? 'LEZART' : it.prio;
+  if ($('eTipus')) $('eTipus').value = it.tipus || 'BUR_KATYU';
   $('eSav').value = it.sav;
   $('eLeiras').value = it.leiras;
 
@@ -358,7 +377,10 @@ function beolvas(it) {
   it.ut = $('eUt').value.trim();
   it.oldal = parseInt($('eOldal').value, 10);
   it.sz = $('eSz').value === '' ? null : parseInt($('eSz').value, 10);
-  it.prio = $('ePrio').value;
+  const p = $('ePrio').value;
+  it.statusz = p === 'LEZART' ? 'LEZART' : 'NYITOTT';
+  it.prio = p === 'LEZART' ? '' : p;
+  if ($('eTipus')) it.tipus = $('eTipus').value;
   it.sav = $('eSav').value;
   it.leiras = $('eLeiras').value.trim();
 }
@@ -428,18 +450,24 @@ function kesz() {
     const ujNev = fotoId + '.Fajl.' + pad2(d.getUTCHours()) + pad2(d.getUTCMinutes()) + pad2(d.getUTCSeconds()) + '.jpg';
 
     if (it.dontes === 'new') {
+      const lezart = it.statusz === 'LEZART';
+      const tipus = it.tipus || 'BUR_KATYU';
       out.hibak.push({
         Hiba_ID: hibaId, HibaSzamVegleges: 'FALSE',
-        Temakor_ID: 'BUR', ElemTipus_ID: LANE_ELEM[it.sav] || '', HibaTipus_ID: 'BUR_KATYU',
+        Temakor_ID: 'BUR', ElemTipus_ID: LANE_ELEM[it.sav] || '', HibaTipus_ID: tipus,
         Ut_ID: it.ut, OldalKod: it.oldal,
         KezdoSzelveny_m: it.sz, Hossz_m: 0,
         KeresztmetszetiHely_ID: it.sav || '',
         GPS_Kezdo: gps,
         Auto_Ut_ID: it.ut, Auto_OldalKod: it.oldal, Auto_Szelveny_m: it.sz,
-        GeometriaTipus_ID: 'PONT',
-        Prioritas_ID: it.prio, KezelesiMod_ID: PRIO_KEZ[it.prio],
-        Statusz_ID: 'NYITOTT', Leiras: it.leiras,
+        GeometriaTipus_ID: TIPUS_GEOM[tipus] || 'PONT',
+        Prioritas_ID: lezart ? '' : it.prio,
+        KezelesiMod_ID: lezart ? '' : PRIO_KEZ[it.prio],
+        Statusz_ID: lezart ? 'LEZART' : 'NYITOTT',
+        Leiras: it.leiras,
         Rogzitette: userId(it), RogzitesIdeje: dt, TorlesreJelolve: 'FALSE',
+        Keszrejelento: lezart ? userId(it) : '',
+        KeszrejelentesIdeje: lezart ? dt : '',
       });
     }
     out.fotok.push({

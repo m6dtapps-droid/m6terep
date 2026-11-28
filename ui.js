@@ -1,26 +1,71 @@
-/* M6 Terepi rögzítő — felület, kamera, tárolás */
+/* M6 Terepi rögzítő — felület, kamera, tárolás, Drive-feltöltés.
+   Saját hatókörben fut: az index.html az app.js-t is betölti, és a közös
+   globális térben egy névütközés némán megölné ezt a fájlt. */
 'use strict';
+(function () {
 
 const G = window.TerepGeo;
 G.decodeData(window.SZELVENY_DATA);
-
 const $ = id => document.getElementById(id);
-const MAX_PX = 1920;            // a mentett kép leghosszabb oldala
+
+/* Megosztott beállítás a cím hash részéből: #u=<cím>&t=<jelszó>.
+   Hash-t használunk, mert azt a böngésző nem küldi el a kiszolgálónak,
+   így a jelszó nem kerül bele a GitHub Pages naplóiba. */
+(function beallitasLinkbol() {
+  if (!location.hash || location.hash.length < 3) return;
+  const p = new URLSearchParams(location.hash.slice(1));
+  const u = p.get('u'), t = p.get('t');
+  if (u) localStorage.setItem('url', u);
+  if (t) localStorage.setItem('tok', t);
+  if (u || t) history.replaceState(null, '', location.pathname);
+})();
+
 const JPEG_Q = 0.86;
+const TIPUS_NEV = {
+  BUR_KATYU: 'Kátyú', BUR_SULLYEDES: 'Süllyedés',
+  BUR_EGYENETLENSEG: 'Egyenetlen szakasz', VEGYES: 'Vegyes',
+};
+const PRIO_NEV = { ALACSONY: 'alacsony', KOZEPES: 'közepes', MAGAS: 'magas', LEZART: 'lezárt' };
+const PRIO_KEZ = { ALACSONY: 'MONITORING', KOZEPES: '', MAGAS: 'JAVITANDO', LEZART: '' };
+const LANE_NEV = { ELOZO_SAV: 'előző sáv', HALADO_SAV: 'haladó sáv', LEALLO_SAV: 'leálló sáv' };
+const LANE_ELEM = { ELOZO_SAV: 'A-1', HALADO_SAV: 'A-2', LEALLO_SAV: 'A-3' };
+
+const ma = () => new Date().toISOString().slice(0, 10);
 
 const State = {
-  mono: localStorage.getItem('mono') || 'MM',
+  mono: localStorage.getItem('mono') || '',
+  userId: localStorage.getItem('userId') || '',
+  userNev: localStorage.getItem('userNev') || '',
+  userek: [],
   url: localStorage.getItem('url') || '',
   tok: localStorage.getItem('tok') || '',
   dl: localStorage.getItem('dl') || 'auto',
-  utLock: localStorage.getItem('utLock') || '',
+  halo: localStorage.getItem('halo') || 'mind',
+  felb: parseInt(localStorage.getItem('felb') || '1920', 10),
   lane: localStorage.getItem('lane') || '',
-  pending: null,                // { blob, w, h, pos }
+  tipus: 'BUR_KATYU',
+  mod: null,
+  lencseIdx: 0,
+  lencsek: [],
+  pending: null,
   tetelek: [],
   stream: null,
+  szerkesztett: null,
 };
 
-/* ===================== tárolás (IndexedDB) ===================== */
+/* A napi állapot: ha ma már dolgozott vele, ugyanabban a módban indul. */
+function napiBetolt() {
+  try {
+    const n = JSON.parse(localStorage.getItem('napiAllapot') || '{}');
+    if (n.nap === ma()) { State.tipus = n.tipus || 'BUR_KATYU'; State.mod = n.mod || null; return true; }
+  } catch (e) { /* sérült tárolás: kezdjük tisztán */ }
+  return false;
+}
+function napiMent() {
+  localStorage.setItem('napiAllapot', JSON.stringify({ nap: ma(), tipus: State.tipus, mod: State.mod }));
+}
+
+/* ===================== tárolás ===================== */
 
 let db = null;
 function dbOpen() {
@@ -61,7 +106,9 @@ function dbAll() {
 
 function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID().slice(0, 8);
-  return Math.random().toString(16).slice(2, 10);
+  let s = '';
+  while (s.length < 8) s += Math.floor(Math.random() * 16).toString(16);
+  return s;
 }
 
 let toastT = null;
@@ -85,7 +132,11 @@ function letolt(blob, nev) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-/* ===================== GPS ===================== */
+function jeloltAllit(gombok, ertek, attr) {
+  for (const b of gombok) b.setAttribute('aria-pressed', String(b.dataset[attr] === ertek));
+}
+
+/* ===================== GPS és kijelzés ===================== */
 
 let gpsOk = false;
 function startGps() {
@@ -93,62 +144,119 @@ function startGps() {
   navigator.geolocation.watchPosition(fix => {
     gpsOk = true;
     G.updatePosition(fix);
-    rajzolStatus();
+    rajzol();
   }, err => {
-    $('sAcc').textContent = 'GPS hiba: ' + (err.message || err.code);
+    const uz = 'GPS hiba: ' + (err.message || err.code);
+    $('sAcc').textContent = uz; $('hAcc').textContent = uz;
   }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
 }
 
-function rajzolStatus() {
+function pkSrcCimke() {
   const P = G.Pos;
-  $('sUt').textContent = G.utStr(P.ut);
-  $('sPk').textContent = P.pk === null ? '—' : G.pkStr(P.pk);
-  $('sSz').textContent = G.szelvenyStr(P.szelveny);
+  if (P.pkForras === 'kezi') return { sz: 'pálya: kézi', o: 'pill ok' };
+  if (G.pkMegbizhato()) return { sz: 'pálya: menetirány', o: 'pill ok' };
+  return { sz: 'pálya: BIZONYTALAN', o: 'pill warn' };
+}
 
-  if (!gpsOk || P.acc === null) {
-    $('sAcc').textContent = 'GPS keresése…';
-  } else {
-    $('sAcc').textContent = '±' + Math.round(P.acc) + ' m';
+/** Közeli utak felkínálása. Csak akkor rajzolunk gombokat, ha tényleg
+    van miből választani — egyetlen út mellett a sor csak zajt jelentene. */
+function utGombok(hova) {
+  const P = G.Pos;
+  const el = $(hova);
+  if (!P.utJeloltek || P.utJeloltek.length < 2) {
+    if (el.dataset.sig) { el.innerHTML = ''; el.dataset.sig = ''; }
+    return;
   }
-
-  const el = $('sPkSrc');
-  if (P.pkForras === 'kezi') {
-    el.textContent = 'pálya: kézi'; el.className = 'pill ok';
-  } else if (G.pkMegbizhato()) {
-    el.textContent = 'pálya: menetirány'; el.className = 'pill ok';
-  } else {
-    el.textContent = 'pálya: BIZONYTALAN'; el.className = 'pill warn';
+  /* A GPS másodpercenként frissít. Ha minden fixre újrarajzolnánk a gombokat,
+     villognának, és a koppintás a csere miatt elveszne. Ezért csak akkor
+     építjük újra, ha tényleg változott a felkínált utak halmaza vagy a kijelölés. */
+  const sig = P.utJeloltek.map(j => j.ut + ':' + Math.round(j.tavolsag / 10)).join('|') +
+    '#' + P.ut + '#' + P.utForras;
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  el.innerHTML = '';
+  for (const j of P.utJeloltek) {
+    const b = document.createElement('button');
+    const nev = (j.nev && j.nev !== j.ut) ? j.nev : '';
+    b.textContent = j.ut + (hova === 'hUtak' && nev ? ' — ' + nev : '') +
+      '  ' + Math.round(j.tavolsag) + ' m';
+    b.setAttribute('aria-pressed', String(j.ut === P.ut));
+    b.onclick = () => {
+      G.utValaszt(j.ut === P.ut && P.utForras === 'kezi' ? null : j.ut);
+      rajzol();
+      toast(P.utForras === 'kezi' ? 'Út rögzítve: ' + P.ut : 'Út: automatikus');
+    };
+    el.appendChild(b);
   }
+}
 
-  $('sOff').textContent = (P.tavolsag !== null && P.tavolsag > 40)
-    ? ('úttól ' + Math.round(P.tavolsag) + ' m') : '';
-  $('shutter').disabled = false;
+function rajzol() {
+  const P = G.Pos;
+  const ut = G.utStr(P.ut);
+  const pk = P.pk === null ? '—' : G.pkStr(P.pk);
+  const sz = G.szelvenyStr(P.szelveny);
+  const acc = (!gpsOk || P.acc === null) ? 'GPS keresése…' : '±' + Math.round(P.acc) + ' m';
+  const src = pkSrcCimke();
+
+  // nyitóképernyő
+  $('hUt').textContent = ut;
+  const nev = G.UTNEV[P.ut];
+  $('hUtNev').textContent = (nev && nev !== P.ut) ? nev : '';
+  $('hPk').textContent = pk === '—' ? '' : pk + ' pálya';
+  $('hSz').textContent = sz;
+  $('hAcc').textContent = acc;
+  $('hPkSrc').textContent = src.sz; $('hPkSrc').className = src.o;
+  utGombok('hUtak');
+
+  // felvételi képernyő
+  $('sUt').textContent = ut;
+  $('sPk').textContent = pk;
+  $('sSz').textContent = sz;
+  $('sAcc').textContent = acc;
+  $('sPkSrc').textContent = src.sz; $('sPkSrc').className = src.o;
+  $('sTipus').textContent = TIPUS_NEV[State.tipus] || State.tipus;
+  $('sTipus').className = 'pill';
+  const bajUt = P.utFigyelmeztet;
+  $('sOff').innerHTML = bajUt
+    ? '<span class="pill warn">út: ellenőrizd</span>'
+    : ((P.tavolsag !== null && P.tavolsag > 40) ? 'úttól ' + Math.round(P.tavolsag) + ' m' : '');
+  utGombok('sUtak');
+  upStatus();
 }
 
 /* ===================== kamera ===================== */
 
 function stopCam() {
   if (State.stream) {
-    for (const t of State.stream.getTracks()) { try { t.stop(); } catch (e) { /* mar leallt */ } }
+    for (const t of State.stream.getTracks()) { try { t.stop(); } catch (e) { /* már leállt */ } }
     State.stream = null;
   }
 }
 
+async function lencsekFelder() {
+  try {
+    const d = await navigator.mediaDevices.enumerateDevices();
+    State.lencsek = d.filter(x => x.kind === 'videoinput');
+    $('lencse').classList.toggle('hide', State.lencsek.length < 2);
+  } catch (e) { /* engedély nélkül nem listáz; a gomb rejtve marad */ }
+}
+
 async function startCam(csendben) {
   stopCam();
+  const vid = { width: { ideal: State.felb }, height: { ideal: State.felb } };
+  const valasztott = State.lencsek[State.lencseIdx];
+  if (valasztott && valasztott.deviceId) vid.deviceId = { exact: valasztott.deviceId };
+  else vid.facingMode = { ideal: 'environment' };
   try {
-    State.stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-      audio: false,
-    });
+    State.stream = await navigator.mediaDevices.getUserMedia({ video: vid, audio: false });
     const v = $('video');
     v.srcObject = State.stream;
-    await v.play().catch(() => { /* autoplay elutasitas: a watchdog ujraprobalja */ });
-    // ha a sav magatol veget er (rendszer elvette), azonnal inditsuk ujra
+    await v.play().catch(() => { /* a watchdog újrapróbálja */ });
     for (const t of State.stream.getTracks()) {
       t.onended = () => { if (!document.hidden) startCam(true); };
     }
     camWatch.utolso = -1; camWatch.holt = 0;
+    if (!State.lencsek.length) lencsekFelder();
     return true;
   } catch (e) {
     if (!csendben) toast('Kamera nem indult: ' + e.name + ' — a gomb a telefon kameráját nyitja', 5000);
@@ -156,28 +264,19 @@ async function startCam(csendben) {
   }
 }
 
-/* Befagyas-figyelo: ha a video ideje 3 ellenorzesen at (kb. 6 mp) nem halad,
-   pedig a kepernyo lathato es nincs eppen felvetel folyamatban, ujrainditjuk. */
+/* Befagyás-figyelő: ha a videó ideje három ellenőrzésen át (kb. 6 mp) nem
+   halad, pedig a képernyő látható és nincs felvétel folyamatban, újraindítjuk. */
 const camWatch = { utolso: -1, holt: 0 };
-function camWatchdog() {
+setInterval(function camWatchdog() {
   if (document.hidden || !State.stream || State.pending) { camWatch.holt = 0; return; }
-  const v = $('video');
-  const t = v.currentTime;
+  if (!$('scCap').classList.contains('on')) return;
+  const t = $('video').currentTime;
   if (t === camWatch.utolso) {
-    camWatch.holt++;
-    if (camWatch.holt >= 3) {
-      camWatch.holt = 0;
-      toast('Élőkép újraindítása…', 1500);
-      startCam(true);
-    }
-  } else {
-    camWatch.holt = 0;
-  }
+    if (++camWatch.holt >= 3) { camWatch.holt = 0; toast('Élőkép újraindítása…', 1500); startCam(true); }
+  } else camWatch.holt = 0;
   camWatch.utolso = t;
-}
-setInterval(camWatchdog, 2000);
+}, 2000);
 
-/** Tartalék: a telefon saját kamera-appja fájlfeltöltésen keresztül. */
 function fallbackCapture() {
   const inp = document.createElement('input');
   inp.type = 'file'; inp.accept = 'image/*'; inp.capture = 'environment';
@@ -193,28 +292,22 @@ function fallbackCapture() {
 function pillanatPoz() {
   const P = G.Pos;
   return {
-    ut: P.ut, pk: P.pk, szelveny: P.szelveny,
-    lat: P.lat, lon: P.lon, acc: P.acc,
-    tavolsag: P.tavolsag,
-    pkForras: P.pkForras,
-    pkBiztos: G.pkMegbizhato(),
+    ut: P.ut, pk: P.pk, szelveny: P.szelveny, lat: P.lat, lon: P.lon,
+    acc: P.acc, tavolsag: P.tavolsag, pkForras: P.pkForras, pkBiztos: G.pkMegbizhato(),
   };
 }
 
 async function keszFelvetel(src) {
-  // src: ImageBitmap vagy HTMLVideoElement
   const sw = src.videoWidth || src.width, sh = src.videoHeight || src.height;
   if (!sw || !sh) { toast('Nem sikerült képet készíteni'); return; }
-  const sc = Math.min(1, MAX_PX / Math.max(sw, sh));
+  const sc = Math.min(1, State.felb / Math.max(sw, sh));
   const w = Math.round(sw * sc), h = Math.round(sh * sc);
-
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   c.getContext('2d').drawImage(src, 0, 0, w, h);
 
-  State.pending = { canvas: c, pos: pillanatPoz(), ido: new Date() };
+  State.pending = { canvas: c, pos: pillanatPoz(), ido: new Date(), tipus: State.tipus };
 
-  // kimerevített kép mutatása, hogy lássa mit fotózott
   c.toBlob(b => {
     const f = $('freeze');
     if (f.dataset.url) URL.revokeObjectURL(f.dataset.url);
@@ -222,10 +315,17 @@ async function keszFelvetel(src) {
     f.dataset.url = u; f.src = u; f.style.display = 'block';
   }, 'image/jpeg', 0.7);
 
+  // vegyes módban a típust is kérdezzük, különben csak a prioritást
+  const vegyes = State.tipus === 'VEGYES';
+  $('tipusBlokk').classList.toggle('hide', !vegyes);
+  if (vegyes) {
+    State.pending.tipus = null;
+    jeloltAllit(document.querySelectorAll('#tipusGombok button'), null, 'tipus');
+  }
   $('prio').classList.add('on');
 }
 
-/** Felirat a képre — ugyanaz az információ, mint a státuszsorban. */
+/** Felirat a képre: csak az idő és a hely. A többi az adatban van. */
 function belyegez(c, t) {
   const g = c.getContext('2d');
   const s = Math.max(13, Math.round(c.width / 46));
@@ -237,71 +337,52 @@ function belyegez(c, t) {
   g.strokeStyle = 'rgba(0,0,0,.85)';
   g.fillStyle = '#fff';
   let y = pad;
-  for (const line of t) {
-    g.strokeText(line, pad, y);
-    g.fillText(line, pad, y);
-    y += Math.round(s * 1.26);
-  }
+  for (const line of t) { g.strokeText(line, pad, y); g.fillText(line, pad, y); y += Math.round(s * 1.26); }
 }
-
-const PRIO_NEV = { ALACSONY: 'alacsony', KOZEPES: 'közepes', MAGAS: 'magas' };
-const PRIO_KEZ = { ALACSONY: 'MONITORING', KOZEPES: '', MAGAS: 'JAVITANDO' };
-const LANE_NEV = { ELOZO_SAV: 'előző sáv', HALADO_SAV: 'haladó sáv', LEALLO_SAV: 'leálló sáv' };
-const LANE_ELEM = { ELOZO_SAV: 'A-1', HALADO_SAV: 'A-2', LEALLO_SAV: 'A-3' };
 
 async function ment(prio) {
   const p = State.pending;
   if (!p) return;
+  if (State.tipus === 'VEGYES' && !p.tipus) { toast('Előbb válaszd ki, mi ez'); return; }
   State.pending = null;
   $('prio').classList.remove('on');
   $('freeze').style.display = 'none';
 
-  const d = p.ido, pos = p.pos;
-  const id = uuid();
+  const d = p.ido, pos = p.pos, id = uuid();
   const szTxt = G.szelvenyStr(pos.szelveny);
+  const lezart = prio === 'LEZART';
 
-  /* A kepre csak az ido es a hely kerul - a prioritas, pontossag es a
-     palya-megbizhatosag a CSV-ben es a listaban amugy is megvan. */
   belyegez(p.canvas, [
     G.idoStr(d),
     (pos.ut || '?') + ' ut ' + szTxt + ' km  ' + (pos.pk === null ? '?' : pos.pk) + ' pk',
   ]);
 
   const blob = await new Promise(r => p.canvas.toBlob(r, 'image/jpeg', JPEG_Q));
-  /* Az uuid a fajlnev UTOLSO tagja, fix 8 jegyu - ebbol lesz a TolnAPP-ban a
-     Foto_ID es a Hiba_ID, ezert egyertelmuen visszanyerhetonek kell lennie.
-     A szelveny elvalaszto nelkul megy bele, hogy ne bontsa el a tagolast. */
   const nev = [State.mono, G.idoFajl(d), (pos.ut || 'X'),
     (pos.pk === null ? 'Xpk' : pos.pk + 'pk'),
     (pos.szelveny == null ? 'X' : pos.szelveny), prio, id].join('_') + '.jpg';
 
   const tetel = {
-    uuid: id, ido: d.toISOString(), fajlnev: nev,
-    mono: State.mono, hibatipus: 'BUR_KATYU',
+    uuid: id, ido: d.toISOString(), fajlnev: nev, mono: State.mono, userId: State.userId,
+    hibatipus: p.tipus, hibatipus_valasztott: p.tipus,
     ut: pos.ut, oldalkod: pos.pk, szelveny_m: pos.szelveny,
-    lat: pos.lat, lon: pos.lon, pontossag_m: pos.acc,
-    uttol_m: pos.tavolsag,
-    prioritas: prio, kezelesimod: PRIO_KEZ[prio],
+    lat: pos.lat, lon: pos.lon, pontossag_m: pos.acc, uttol_m: pos.tavolsag,
+    prioritas: lezart ? '' : prio,
+    kezelesimod: PRIO_KEZ[prio],
+    statusz: lezart ? 'LEZART' : 'NYITOTT',
     sav: State.lane || '', elemtipus: State.lane ? LANE_ELEM[State.lane] : '',
     pk_forras: pos.pkForras, pk_biztos: pos.pkBiztos ? 1 : 0,
-    blob,
+    feltoltve: 0, hiba: '', blob,
   };
-
-  tetel.feltoltve = 0;
-  tetel.hiba = '';
 
   try { await dbPut(tetel); } catch (e) { toast('Mentés az eszközre nem sikerült!', 4000); }
   State.tetelek.push(tetel);
-  $('cnt').textContent = State.tetelek.length;
+  szamlalok();
 
-  /* Letöltés csak akkor, ha tényleg az az egyetlen biztonsági másolat.
-     Ha a Drive-híd be van állítva, a kép oda megy, és a telefon nem dobál
-     letöltési értesítéseket minden fotó után. */
   const kellLetoltes = State.dl === 'mindig' || (State.dl === 'auto' && !hidKesz());
   if (kellLetoltes) letolt(blob, nev);
 
   toast(szTxt + ' · ' + PRIO_NEV[prio] + ' mentve', 1400);
-  upStatus();
   sorFeldolgoz(false);
 }
 
@@ -311,11 +392,64 @@ function megse() {
   $('freeze').style.display = 'none';
 }
 
-/* ===================== Drive-híd =====================
-   Apps Script webalkalmazás. A kérés szándékosan text/plain, mert így a
-   böngésző nem küld CORS-előkérést, amit az Apps Script nem kezel. */
+function szamlalok() {
+  $('cnt').textContent = State.tetelek.length;
+  $('startCnt').textContent = State.tetelek.length;
+  upStatus();
+}
+
+/* ===================== Drive-híd ===================== */
+
+const CSV_FEJ = ['uuid', 'ido', 'monogram', 'hibatipus', 'ut_id', 'oldalkod', 'szelveny_m',
+  'lat', 'lon', 'pontossag_m', 'uttol_m', 'prioritas', 'kezelesimod',
+  'keresztmetszeti_hely', 'elemtipus', 'pk_forras', 'pk_biztos', 'fajlnev',
+  'statusz', 'hibatipus_valasztott', 'felhasznalo_id'];
+
+/** Egy tétel egy oszlopának értéke. A CSV-export és a Drive-feltöltés is ezt
+    használja, hogy a kettő soha ne csússzon el egymástól. */
+function csvErtek(t, k) {
+  switch (k) {
+    case 'uuid': return t.uuid;
+    case 'ido': return t.ido;
+    case 'monogram': return t.mono;
+    case 'felhasznalo_id': return t.userId || '';
+    case 'hibatipus': return t.hibatipus || '';
+    case 'hibatipus_valasztott': return t.hibatipus_valasztott || '';
+    case 'ut_id': return t.ut || '';
+    case 'oldalkod': return t.oldalkod == null ? '' : t.oldalkod;
+    case 'szelveny_m': return t.szelveny_m == null ? '' : t.szelveny_m;
+    case 'lat': return t.lat == null ? '' : t.lat.toFixed(7);
+    case 'lon': return t.lon == null ? '' : t.lon.toFixed(7);
+    case 'pontossag_m': return t.pontossag_m == null ? '' : Math.round(t.pontossag_m);
+    case 'uttol_m': return t.uttol_m == null ? '' : Math.round(t.uttol_m);
+    case 'prioritas': return t.prioritas || '';
+    case 'kezelesimod': return t.kezelesimod || '';
+    case 'statusz': return t.statusz || '';
+    case 'keresztmetszeti_hely': return t.sav || '';
+    case 'elemtipus': return t.elemtipus || '';
+    case 'pk_forras': return t.pk_forras;
+    case 'pk_biztos': return t.pk_biztos;
+    case 'fajlnev': return t.fajlnev;
+    default: return '';
+  }
+}
 
 function hidKesz() { return State.url.length > 10 && State.tok.length > 0; }
+
+/** Wifi-felismerés. A böngésző nem mindig tudja megmondani a kapcsolat
+    típusát; ilyenkor inkább nem töltünk fel magától, mint hogy észrevétlenül
+    elfogyasszuk a mobiladatot. */
+function halozatTipus() {
+  const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  if (c && typeof c.type === 'string' && c.type) return c.type;
+  return null;
+}
+function szabadFeltolteni() {
+  if (!navigator.onLine) return false;
+  if (State.halo === 'kezi') return false;
+  if (State.halo === 'mind') return true;
+  return halozatTipus() === 'wifi';
+}
 
 function b64(blob) {
   return new Promise((res, rej) => {
@@ -326,6 +460,8 @@ function b64(blob) {
   });
 }
 
+/* A kérés szándékosan text/plain, mert így a böngésző nem küld CORS-előkérést,
+   amit az Apps Script nem kezel. */
 async function hid(muvelet, adat, idozites) {
   const vez = new AbortController();
   const ido = setTimeout(() => vez.abort(), idozites || 60000);
@@ -340,38 +476,34 @@ async function hid(muvelet, adat, idozites) {
     const j = await v.json();
     if (j.hiba) throw new Error(j.hiba);
     return j;
-  } finally {
-    clearTimeout(ido);
-  }
+  } finally { clearTimeout(ido); }
 }
 
-/** Egy tétel feltöltése. Siker esetén megjelöli a helyi rekordot. */
-async function feltolt(t) {
-  const meta = {};
-  for (const k of CSV_FEJ) meta[k] = csvErtek(t, k);
-  const j = await hid('feltolt', {
-    nev: t.fajlnev, mime: 'image/jpeg', adat: await b64(t.blob), meta,
-  });
-  t.feltoltve = 1; t.hiba = '';
-  await dbPut(t);
-  return j;
+function meta(t) {
+  const m = {};
+  for (const k of CSV_FEJ) m[k] = csvErtek(t, k);
+  return m;
 }
 
 let sorFut = false;
 async function sorFeldolgoz(kezi) {
   if (sorFut || !hidKesz()) return;
-  if (!navigator.onLine) { if (kezi) toast('Nincs internet — később megy'); return; }
-  const var_ = State.tetelek.filter(t => !t.feltoltve);
-  if (!var_.length) { if (kezi) toast('Nincs feltöltésre váró tétel'); return; }
+  if (!kezi && !szabadFeltolteni()) return;
+  if (kezi && !navigator.onLine) { toast('Nincs internet — később megy'); return; }
+  const varok = State.tetelek.filter(t => !t.feltoltve);
+  if (!varok.length) { if (kezi) toast('Nincs feltöltésre váró tétel'); return; }
   sorFut = true;
   let ok = 0, rossz = 0;
   try {
-    for (const t of var_) {
-      try { await feltolt(t); ok++; }
-      catch (e) {
+    for (const t of varok) {
+      try {
+        await hid('feltolt', { nev: t.fajlnev, mime: 'image/jpeg', adat: await b64(t.blob), meta: meta(t) });
+        t.feltoltve = 1; t.hiba = '';
+        await dbPut(t);
+        ok++;
+      } catch (e) {
         rossz++; t.hiba = String(e.message || e);
-        // hálózati hiba esetén nincs értelme tovább próbálkozni most
-        if (rossz >= 3) break;
+        if (rossz >= 3) break;   // hálózati hiba: most nincs értelme tovább
       }
       upStatus();
     }
@@ -380,6 +512,13 @@ async function sorFeldolgoz(kezi) {
     upStatus();
     if (kezi) toast(ok + ' feltöltve' + (rossz ? ', ' + rossz + ' sikertelen' : ''), 2600);
   }
+}
+
+/** Már feltöltött tétel módosításának visszaszinkronizálása. */
+async function frissitFent(t) {
+  if (!hidKesz() || !t.feltoltve) return;
+  try { await hid('frissit', { uuid: t.uuid, meta: meta(t) }, 25000); }
+  catch (e) { toast('A Drive-on nem sikerült frissíteni: ' + (e.message || e), 4000); }
 }
 
 function upStatus() {
@@ -393,13 +532,76 @@ function upStatus() {
 setInterval(() => sorFeldolgoz(false), 20000);
 window.addEventListener('online', () => sorFeldolgoz(false));
 
-/* ===================== lista ===================== */
+/* ===================== felhasználók ===================== */
+
+function userekBetolt() {
+  try { State.userek = JSON.parse(localStorage.getItem('userek') || '[]'); }
+  catch (e) { State.userek = []; }
+  return State.userek;
+}
+
+/** Lista frissítése a Drive-ról. Offline is működik utána, mert eltesszük. */
+async function userekFrissit(csendben) {
+  if (!hidKesz()) { if (!csendben) toast('Előbb a Drive-híd kell'); return false; }
+  try {
+    const j = await hid('felhasznalok', {}, 25000);
+    if (!j.felhasznalok || !j.felhasznalok.length) throw new Error('üres lista');
+    State.userek = j.felhasznalok;
+    localStorage.setItem('userek', JSON.stringify(State.userek));
+    userSelectFeltolt();
+    if (!csendben) toast(State.userek.length + ' felhasználó betöltve');
+    return true;
+  } catch (e) {
+    if (!csendben) toast('Nem sikerült: ' + (e.message || e), 5000);
+    return false;
+  }
+}
+
+function userValaszt(u) {
+  State.userId = u.id; State.userNev = u.nev; State.mono = (u.mono || '').toUpperCase();
+  localStorage.setItem('userId', State.userId);
+  localStorage.setItem('userNev', State.userNev);
+  localStorage.setItem('mono', State.mono);
+  $('fMono').value = State.mono;
+  $('fUser').value = State.userId;
+}
+
+function userSelectFeltolt() {
+  const sel = $('fUser');
+  sel.innerHTML = '<option value="">— nincs kiválasztva —</option>';
+  for (const u of State.userek) {
+    const o = document.createElement('option');
+    o.value = u.id;
+    o.textContent = u.nev + (u.mono ? ' (' + u.mono + ')' : '');
+    sel.appendChild(o);
+  }
+  sel.value = State.userId || '';
+}
+
+/* ===================== képnéző ===================== */
+
+let nezoUrl = null;
+function kepNezo(t) {
+  if (nezoUrl) URL.revokeObjectURL(nezoUrl);
+  nezoUrl = URL.createObjectURL(t.blob);
+  $('viewerImg').src = nezoUrl;
+  $('viewerCap').textContent = (t.ut || '?') + ' ' + G.pkStr(t.oldalkod) + ' · ' +
+    G.szelvenyStr(t.szelveny_m) + ' · ' + t.ido.slice(11, 19) + ' · ' +
+    (TIPUS_NEV[t.hibatipus] || '') + ' · ' + (t.statusz === 'LEZART' ? 'lezárt' : PRIO_NEV[t.prioritas] || '');
+  $('viewer').classList.add('on');
+}
+function kepNezoZar() {
+  $('viewer').classList.remove('on');
+  $('viewerImg').removeAttribute('src');
+  if (nezoUrl) { URL.revokeObjectURL(nezoUrl); nezoUrl = null; }
+}
+
+/* ===================== lista és szerkesztés ===================== */
 
 function rajzolLista() {
   const b = $('listBody');
   if (!State.tetelek.length) {
-    b.innerHTML = '<div class="empty">Még nincs rögzített tétel.<br>' +
-      'A képek letöltésbe is mentődnek, tehát a telefon Letöltések mappájában is megvannak.</div>';
+    b.innerHTML = '<div class="empty">Még nincs rögzített tétel.</div>';
     return;
   }
   b.innerHTML = '';
@@ -409,12 +611,15 @@ function rajzolLista() {
     const img = document.createElement('img');
     img.src = URL.createObjectURL(t.blob);
     img.onload = () => setTimeout(() => URL.revokeObjectURL(img.src), 1000);
+    img.onclick = () => kepNezo(t);
+
     const m = document.createElement('div');
     m.className = 'meta';
     m.innerHTML =
       '<div class="r1">' + (t.ut || '?') + ' ' + G.pkStr(t.oldalkod) + ' · ' +
         G.szelvenyStr(t.szelveny_m) + '</div>' +
-      '<div class="r2">' + t.ido.slice(11, 19) + ' · ' + PRIO_NEV[t.prioritas] +
+      '<div class="r2">' + t.ido.slice(11, 19) + ' · ' + (TIPUS_NEV[t.hibatipus] || '?') + ' · ' +
+        (t.statusz === 'LEZART' ? 'lezárt' : (PRIO_NEV[t.prioritas] || '')) +
         (t.sav ? ' · ' + LANE_NEV[t.sav] : '') + '</div>' +
       '<div class="r3">' +
         '<span class="pill">±' + (t.pontossag_m == null ? '?' : Math.round(t.pontossag_m)) + ' m</span>' +
@@ -422,51 +627,62 @@ function rajzolLista() {
         (hidKesz() ? (t.feltoltve ? '<span class="pill ok">Drive ✓</span>'
                                   : '<span class="pill warn">feltöltésre vár</span>') : '') +
       '</div>';
+
+    const g = document.createElement('div');
+    g.className = 'gombok';
+    const szerk = document.createElement('button');
+    szerk.textContent = 'Javít';
+    szerk.onclick = () => szerkesztNyit(t);
     const del = document.createElement('button');
-    del.className = 'del'; del.textContent = 'Töröl';
+    del.textContent = 'Töröl';
     del.onclick = async () => {
-      if (!confirm('Törlöd ezt a tételt? A letöltött kép megmarad a telefonon.')) return;
+      if (!confirm('Törlöd ezt a tételt az appból?')) return;
       await dbDel(t.uuid);
       State.tetelek = State.tetelek.filter(x => x.uuid !== t.uuid);
-      $('cnt').textContent = State.tetelek.length;
-      rajzolLista();
+      szamlalok(); rajzolLista();
     };
-    d.append(img, m, del);
+    g.append(szerk, del);
+    d.append(img, m, g);
     b.appendChild(d);
   }
 }
 
-/* ===================== export ===================== */
-
-const CSV_FEJ = ['uuid', 'ido', 'monogram', 'hibatipus', 'ut_id', 'oldalkod', 'szelveny_m',
-  'lat', 'lon', 'pontossag_m', 'uttol_m', 'prioritas', 'kezelesimod',
-  'keresztmetszeti_hely', 'elemtipus', 'pk_forras', 'pk_biztos', 'fajlnev'];
-
-/** Egy tétel egy oszlopának értéke. A CSV-export és a Drive-feltöltés
-    metaadata is ezt használja, hogy a kettő soha ne csússzon el egymástól. */
-function csvErtek(t, k) {
-  switch (k) {
-    case 'uuid': return t.uuid;
-    case 'ido': return t.ido;
-    case 'monogram': return t.mono;
-    case 'hibatipus': return t.hibatipus;
-    case 'ut_id': return t.ut || '';
-    case 'oldalkod': return t.oldalkod == null ? '' : t.oldalkod;
-    case 'szelveny_m': return t.szelveny_m == null ? '' : t.szelveny_m;
-    case 'lat': return t.lat == null ? '' : t.lat.toFixed(7);
-    case 'lon': return t.lon == null ? '' : t.lon.toFixed(7);
-    case 'pontossag_m': return t.pontossag_m == null ? '' : Math.round(t.pontossag_m);
-    case 'uttol_m': return t.uttol_m == null ? '' : Math.round(t.uttol_m);
-    case 'prioritas': return t.prioritas;
-    case 'kezelesimod': return t.kezelesimod;
-    case 'keresztmetszeti_hely': return t.sav || '';
-    case 'elemtipus': return t.elemtipus || '';
-    case 'pk_forras': return t.pk_forras;
-    case 'pk_biztos': return t.pk_biztos;
-    case 'fajlnev': return t.fajlnev;
-    default: return '';
-  }
+function szerkesztNyit(t) {
+  State.szerkesztett = t;
+  $('eUt').value = t.ut || '';
+  $('eOldal').value = String(t.oldalkod == null ? 0 : t.oldalkod);
+  $('eSz').value = t.szelveny_m == null ? '' : t.szelveny_m;
+  $('eTipus').value = t.hibatipus || 'BUR_KATYU';
+  $('ePrio').value = t.statusz === 'LEZART' ? 'LEZART' : (t.prioritas || 'KOZEPES');
+  $('eSav').value = t.sav || '';
+  $('editInfo').textContent = t.feltoltve
+    ? 'Ez a tétel már fent van a Drive-on — a mentés ott is frissíti. A kép nem változik.'
+    : 'Ez a tétel még nem ment fel a Drive-ra; a javítás a feltöltéskor érvényesül.';
+  show('scEdit');
 }
+
+async function szerkesztMent() {
+  const t = State.szerkesztett;
+  if (!t) return;
+  t.ut = $('eUt').value.trim() || null;
+  t.oldalkod = parseInt($('eOldal').value, 10);
+  t.szelveny_m = $('eSz').value === '' ? null : parseInt($('eSz').value, 10);
+  t.hibatipus = $('eTipus').value;
+  t.hibatipus_valasztott = t.hibatipus;
+  const p = $('ePrio').value;
+  t.statusz = p === 'LEZART' ? 'LEZART' : 'NYITOTT';
+  t.prioritas = p === 'LEZART' ? '' : p;
+  t.kezelesimod = PRIO_KEZ[p];
+  t.sav = $('eSav').value;
+  t.elemtipus = t.sav ? LANE_ELEM[t.sav] : '';
+  try { await dbPut(t); } catch (e) { toast('Mentés nem sikerült', 3000); return; }
+  await frissitFent(t);
+  State.szerkesztett = null;
+  toast('Javítva');
+  rajzolLista(); show('scList');
+}
+
+/* ===================== export ===================== */
 
 function csvExport() {
   if (!State.tetelek.length) { toast('Nincs mit exportálni'); return; }
@@ -475,161 +691,328 @@ function csvExport() {
     return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }).join(';');
   const csv = '﻿' + CSV_FEJ.join(';') + '\n' + State.tetelek.map(sor).join('\n') + '\n';
-  const d = new Date();
   letolt(new Blob([csv], { type: 'text/csv;charset=utf-8' }),
-    'terep_' + State.mono + '_' + G.idoFajl(d).slice(0, 8) + '.csv');
+    'terep_' + State.mono + '_' + G.idoFajl(new Date()).slice(0, 8) + '.csv');
   toast('CSV letöltve');
 }
 
 async function osszesLetolt() {
   if (!State.tetelek.length) { toast('Nincs kép'); return; }
   toast('Letöltés indul… ' + State.tetelek.length + ' kép', 3000);
-  for (let i = 0; i < State.tetelek.length; i++) {
-    letolt(State.tetelek[i].blob, State.tetelek[i].fajlnev);
-    await new Promise(r => setTimeout(r, 450));   // a böngésző ne fojtsa meg
+  for (const t of State.tetelek) {
+    letolt(t.blob, t.fajlnev);
+    await new Promise(r => setTimeout(r, 450));
   }
 }
 
-/* ===================== indulás ===================== */
+/* ===================== kilépés ===================== */
+
+let kilepVar = 0;
+function kilepes(gomb) {
+  const most = Date.now();
+  if (most - kilepVar < 3000) {
+    stopCam();
+    window.close();
+    setTimeout(() => toast('A böngésző nem engedte bezárni — használd a vissza gesztust', 4000), 350);
+    return;
+  }
+  kilepVar = most;
+  if (gomb) gomb.classList.add('keszen');
+  toast('Még egyszer a kilépéshez', 2800);
+  setTimeout(() => { if (gomb) gomb.classList.remove('keszen'); }, 3000);
+}
+
+/* ===================== mód és típus ===================== */
+
+function tipusAllit(t) {
+  State.tipus = t;
+  jeloltAllit(document.querySelectorAll('#tipusValaszto button'), t, 'tipus');
+  napiMent();
+  rajzol();
+}
+
+function modIndit(mod) {
+  State.mod = mod;
+  napiMent();
+  show('scCap');
+  if (!State.stream) startCam();
+  rajzol();
+}
+
+/* ===================== kötések ===================== */
 
 function kotesek() {
+  // nyitóképernyő
+  for (const b of document.querySelectorAll('#tipusValaszto button')) {
+    b.onclick = () => tipusAllit(b.dataset.tipus);
+  }
+  $('modGyors').onclick = () => modIndit('gyors');
+  $('startLista').onclick = () => { rajzolLista(); show('scList'); };
+  $('startSet').onclick = () => show('scSet');
+  $('startKilep').onclick = () => kilepes(null);
+
+  // felvétel
   $('shutter').onclick = () => {
     if (State.pending) return;
-    if (State.stream) keszFelvetel($('video'));
-    else fallbackCapture();
+    if (State.stream) keszFelvetel($('video')); else fallbackCapture();
   };
-  $('flip').onclick = () => { G.pkValt(); rajzolStatus(); toast('Pálya: ' + G.pkStr(G.Pos.pk) + ' (kézi)'); };
+  $('flip').onclick = () => { G.pkValt(); rajzol(); toast('Pálya: ' + G.pkStr(G.Pos.pk) + ' (kézi)'); };
   $('cancel').onclick = megse;
-
-  for (const b of document.querySelectorAll('.prios button')) {
-    b.onclick = () => ment(b.dataset.prio);
+  $('sKilep').onclick = () => kilepes($('sKilep'));
+  $('sHome').onclick = () => { show('scStart'); rajzol(); };
+  $('lencse').onclick = async () => {
+    if (State.lencsek.length < 2) return;
+    State.lencseIdx = (State.lencseIdx + 1) % State.lencsek.length;
+    const ok = await startCam(true);
+    toast(ok ? 'Objektív ' + (State.lencseIdx + 1) + ' / ' + State.lencsek.length : 'Nem sikerült váltani');
+  };
+  for (const b of document.querySelectorAll('.prios button')) b.onclick = () => ment(b.dataset.prio);
+  for (const b of document.querySelectorAll('#tipusGombok button')) {
+    b.onclick = () => {
+      if (State.pending) State.pending.tipus = b.dataset.tipus;
+      jeloltAllit(document.querySelectorAll('#tipusGombok button'), b.dataset.tipus, 'tipus');
+    };
   }
-  for (const b of document.querySelectorAll('.lanes button')) {
+  for (const b of document.querySelectorAll('#lanes button')) {
     b.onclick = () => {
       State.lane = (State.lane === b.dataset.lane) ? '' : b.dataset.lane;
       localStorage.setItem('lane', State.lane);
-      rajzolLanes();
+      jeloltAllit(document.querySelectorAll('#lanes button'), State.lane, 'lane');
     };
   }
-
   $('toList').onclick = () => { rajzolLista(); show('scList'); };
-  $('listBack').onclick = () => show('scCap');
-  $('exportCsv').onclick = csvExport;
   $('toSet').onclick = () => show('scSet');
-  $('setBack').onclick = () => show('scCap');
-  $('btnCsv2').onclick = csvExport;
-  $('btnDlAll').onclick = osszesLetolt;
-  const ment2 = (kulcs, mezo, cel) => {
-    $(mezo).value = State[cel];
-    $(mezo).oninput = e => {
-      State[cel] = e.target.value.trim();
-      localStorage.setItem(kulcs, State[cel]);
-      upStatus();
-    };
-  };
-  ment2('url', 'fUrl', 'url');
-  ment2('tok', 'fTok', 'tok');
-  $('fDl').value = State.dl;
-  $('fDl').onchange = e => { State.dl = e.target.value; localStorage.setItem('dl', State.dl); };
 
-  $('btnTest').onclick = async () => {
-    if (!hidKesz()) { toast('Előbb a cím és a jelszó kell'); return; }
-    toast('Tesztelés…', 8000);
-    try {
-      const j = await hid('teszt', {}, 20000);
-      toast(j.ok ? 'Drive-híd rendben ✓' : 'Váratlan válasz', 3000);
-    } catch (e) {
-      toast('Nem sikerült: ' + (e.message || e), 6000);
-    }
-  };
-  $('btnPush').onclick = () => sorFeldolgoz(true);
+  // lista és szerkesztés
+  $('listBack').onclick = () => show(State.mod ? 'scCap' : 'scStart');
+  $('exportCsv').onclick = csvExport;
+  $('editMegse').onclick = () => { State.szerkesztett = null; show('scList'); };
+  $('editMent').onclick = szerkesztMent;
 
-  $('btnCam').onclick = async () => {
-    const ok = await startCam();
-    toast(ok ? 'Kamera újraindítva' : 'Nem sikerült — a gomb a telefon kameráját nyitja');
-    if (ok) show('scCap');
-  };
-  $('btnExit').onclick = () => {
-    stopCam();
-    window.close();
-    // ha a bongeszo nem engedi bezarni, legalabb mondjuk meg, mi a teendo
-    setTimeout(() => toast('A böngésző nem engedte bezárni — használd a vissza gesztust', 4000), 350);
-  };
-  $('btnWipe').onclick = async () => {
-    if (!confirm('Biztosan törlöd a mai összes tételt az appból?\n' +
-      'A letöltött képek és a CSV megmaradnak a telefonon.')) return;
-    for (const t of State.tetelek) await dbDel(t.uuid);
-    State.tetelek = []; $('cnt').textContent = '0'; rajzolLista();
-    toast('Lista kiürítve');
-  };
+  // képnéző
+  $('viewerX').onclick = kepNezoZar;
+  $('viewerImg').onclick = kepNezoZar;
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && $('viewer').classList.contains('on')) kepNezoZar();
+  });
 
+  // beállítások
+  $('setBack').onclick = () => show(State.mod ? 'scCap' : 'scStart');
   $('fMono').value = State.mono;
   $('fMono').oninput = e => {
     State.mono = (e.target.value || 'MM').toUpperCase().trim();
     localStorage.setItem('mono', State.mono);
   };
+  $('fUser').onchange = e => {
+    const u = State.userek.find(x => x.id === e.target.value);
+    if (u) { userValaszt(u); toast('Rögzítő: ' + u.nev); }
+    else {
+      State.userId = ''; State.userNev = '';
+      localStorage.removeItem('userId'); localStorage.removeItem('userNev');
+    }
+  };
+  $('btnUserFrissit').onclick = () => userekFrissit(false);
+  const ment2 = (kulcs, mezo) => {
+    $(mezo).value = State[kulcs];
+    for (const ev of ['input', 'change', 'blur']) {
+      $(mezo).addEventListener(ev, () => {
+        State[kulcs] = $(mezo).value.trim();
+        localStorage.setItem(kulcs, State[kulcs]);
+        upStatus();
+      });
+    }
+  };
+  ment2('url', 'fUrl');
+  ment2('tok', 'fTok');
+
+  $('fDl').value = State.dl;
+  $('fDl').onchange = e => { State.dl = e.target.value; localStorage.setItem('dl', State.dl); };
+  $('fHalo').value = State.halo;
+  $('fHalo').onchange = e => {
+    State.halo = e.target.value; localStorage.setItem('halo', State.halo);
+    diagFrissit();
+    if (State.halo !== 'kezi') sorFeldolgoz(false);
+  };
+  $('fFelb').value = String(State.felb);
+  $('fFelb').onchange = async e => {
+    State.felb = parseInt(e.target.value, 10);
+    localStorage.setItem('felb', String(State.felb));
+    if (State.stream) await startCam(true);
+    toast('Felbontás: ' + State.felb + ' képpont');
+  };
+
+  $('btnTest').onclick = async () => {
+    if (!hidKesz()) { toast('Előbb a cím és a jelszó kell'); return; }
+    toast('Tesztelés…', 8000);
+    try {
+      const j = await hid('teszt', {}, 25000);
+      if (j.ok !== false && (j.staging || j.kepek)) {
+        toast('Drive-híd rendben ✓  staging: ' + j.staging + '  ·  képek: ' + j.kepek +
+          '  ·  naplóban ' + j.naplo_sorok + ' sor', 7000);
+      } else if (j.ok === false) {
+        toast('Hiba: ' + [j.staging_hiba, j.kepek_hiba, j.naplo_hiba].filter(Boolean).join(' / '), 8000);
+      } else {
+        toast('A híd válaszolt (régebbi Code.gs van telepítve)', 4000);
+      }
+    } catch (e) { toast('Nem sikerült: ' + (e.message || e), 6000); }
+  };
+  $('btnPush').onclick = () => sorFeldolgoz(true);
+  $('btnShare').onclick = async () => {
+    if (!hidKesz()) { toast('Előbb állítsd be a Drive-híd címét és jelszavát'); return; }
+    const link = location.origin + location.pathname +
+      '#u=' + encodeURIComponent(State.url) + '&t=' + encodeURIComponent(State.tok);
+    const szoveg = 'M6 Terepi rögzítő — nyisd meg ezt a linket a telefonodon, tedd ki a ' +
+      'kezdőképernyőre, és add meg a monogramodat:\n\n' + link;
+    try {
+      if (navigator.share) await navigator.share({ title: 'M6 Terepi rögzítő', text: szoveg });
+      else { await navigator.clipboard.writeText(szoveg); toast('Link a vágólapon', 3000); }
+    } catch (e) { /* megszakította a megosztást */ }
+  };
+  $('btnCam').onclick = async () => {
+    const ok = await startCam();
+    toast(ok ? 'Kamera újraindítva' : 'Nem sikerült');
+    if (ok && State.mod) show('scCap');
+  };
+  $('btnDlAll').onclick = osszesLetolt;
+  $('btnCsv2').onclick = csvExport;
+  $('btnWipe').onclick = async () => {
+    if (!confirm('Törlöd a lista összes tételét az appból?\n' +
+      'A Drive-ra feltöltött képek és adatok megmaradnak.')) return;
+    for (const t of State.tetelek) await dbDel(t.uuid);
+    State.tetelek = [];
+    localStorage.removeItem('napiAllapot');
+    szamlalok(); rajzolLista();
+    toast('Lista kiürítve');
+  };
 
   const sel = $('fUt');
-  const utak = [...new Set(G.LINES.map(l => l.ut))].sort();
-  for (const u of utak) {
+  for (const u of [...new Set(G.LINES.map(l => l.ut))].sort()) {
     const o = document.createElement('option');
-    o.value = u; o.textContent = u + (G.UTNEV[u] && G.UTNEV[u] !== u ? ' — ' + G.UTNEV[u] : '');
+    o.value = u;
+    o.textContent = u + (G.UTNEV[u] && G.UTNEV[u] !== u ? ' — ' + G.UTNEV[u] : '');
     sel.appendChild(o);
   }
-  sel.value = State.utLock;
-  G.Pos.utLock = State.utLock || null;
+  sel.value = localStorage.getItem('utLock') || '';
+  G.Pos.utLock = sel.value || null;
   sel.onchange = e => {
-    State.utLock = e.target.value;
-    localStorage.setItem('utLock', State.utLock);
-    G.Pos.utLock = State.utLock || null;
-    toast(State.utLock ? ('Út rögzítve: ' + State.utLock) : 'Út: automatikus');
+    localStorage.setItem('utLock', e.target.value);
+    G.utValaszt(e.target.value || null);
+    toast(e.target.value ? 'Út rögzítve: ' + e.target.value : 'Út: automatikus');
+    rajzol();
   };
 }
 
-function rajzolLanes() {
-  for (const b of document.querySelectorAll('.lanes button')) {
-    b.setAttribute('aria-pressed', String(b.dataset.lane === State.lane));
-  }
+function diagFrissit() {
+  const t = halozatTipus();
+  $('diag').textContent =
+    'Betöltött vonalak: ' + G.LINES.length + '. ' +
+    'Kapcsolat típusa: ' + (t || 'a böngésző nem adja meg') + '. ' +
+    (State.halo === 'wifi' && !t
+      ? 'Mivel nem állapítható meg, a „csak wifin" beállítás kézi feltöltésként viselkedik — ' +
+        'a Feltöltés indítása gombbal tudod elindítani. '
+      : '') +
+    'A képek a rögzítéskor az appban is megmaradnak.';
 }
 
-async function wakeLock() {
-  try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) { /* nem kritikus */ }
+/* ===================== indulás ===================== */
+
+function elsoInditas() {
+  return new Promise(res => {
+    if (State.userId || State.mono) return res();
+    const h = $('hello');
+    h.classList.add('on');
+
+    const kezire = (uzenet) => {
+      $('helloInfo').textContent = uzenet;
+      $('helloLista').innerHTML = '';
+      $('helloKezi').classList.remove('hide');
+      $('helloValt').classList.add('hide');
+      setTimeout(() => $('helloMono').focus(), 150);
+    };
+
+    const kesz = () => {
+      const v = $('helloMono').value.trim().toUpperCase();
+      if (!v) { $('helloMono').focus(); return; }
+      State.mono = v; localStorage.setItem('mono', v);
+      $('fMono').value = v;
+      h.classList.remove('on');
+      res();
+    };
+    $('helloOk').onclick = kesz;
+    $('helloMono').onkeydown = e => { if (e.key === 'Enter') kesz(); };
+    $('helloValt').onclick = () => kezire('Add meg a monogramodat.');
+
+    const listat = (lista) => {
+      const el = $('helloLista');
+      el.innerHTML = '';
+      for (const u of lista) {
+        const b = document.createElement('button');
+        b.innerHTML = '<b>' + u.nev + '</b><span>' + (u.mono || '—') + '</span>';
+        b.onclick = () => { userValaszt(u); h.classList.remove('on'); res(); };
+        el.appendChild(b);
+      }
+      $('helloInfo').textContent = 'Válaszd ki magad a listából.';
+    };
+
+    // ha van eltett lista, azt azonnal mutatjuk, és közben frissítünk
+    const eltett = userekBetolt();
+    if (eltett.length) listat(eltett);
+    else $('helloInfo').textContent = 'Felhasználók betöltése…';
+
+    if (hidKesz()) {
+      userekFrissit(true).then(ok => {
+        if (ok) listat(State.userek);
+        else if (!eltett.length) kezire('A listát nem sikerült betölteni. Add meg a monogramodat.');
+      });
+    } else if (!eltett.length) {
+      kezire('A Drive-híd nincs beállítva, ezért nincs felhasználólista. Add meg a monogramodat.');
+    }
+  });
 }
 
 async function init() {
   kotesek();
-  rajzolLanes();
+  await elsoInditas();
+
+  userekBetolt();
+  userSelectFeltolt();
+  const volt = napiBetolt();
+  tipusAllit(State.tipus);
+  jeloltAllit(document.querySelectorAll('#lanes button'), State.lane, 'lane');
+
   try {
     await dbOpen();
     State.tetelek = await dbAll();
-    $('cnt').textContent = State.tetelek.length;
   } catch (e) {
     toast('Helyi tároló nem elérhető — a képek letöltésbe mentődnek', 5000);
   }
-  upStatus();
-  sorFeldolgoz(false);
+  szamlalok();
   startGps();
-  await startCam();
-  wakeLock();
-  document.addEventListener('visibilitychange', () => {
+
+  // ha ma már dolgozott vele, ugyanabban a módban indulunk
+  if (volt && State.mod === 'gyors') { show('scCap'); await startCam(); }
+  else { show('scStart'); }
+
+  lencsekFelder();
+  diagFrissit();
+  if (hidKesz()) userekFrissit(true).then(() => userSelectFeltolt());
+  sorFeldolgoz(false);
+
+  try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) { /* nem kritikus */ }
+  document.addEventListener('visibilitychange', async () => {
     if (document.hidden) return;
-    wakeLock();
-    // hatterbol visszaterve a kamera gyakran halott savval jon vissza
-    const el = State.stream && State.stream.getVideoTracks()[0];
-    if (!State.stream || !el || el.readyState === 'ended' || !State.stream.active) startCam(true);
+    try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) { /* nem kritikus */ }
+    if (!$('scCap').classList.contains('on')) return;
+    const tr = State.stream && State.stream.getVideoTracks()[0];
+    if (!State.stream || !tr || tr.readyState === 'ended' || !State.stream.active) startCam(true);
     else $('video').play().catch(() => { /* a watchdog kezeli */ });
   });
 
-  $('diag').textContent =
-    'Betöltött vonalak: ' + G.LINES.length + ' (' +
-    [...new Set(G.LINES.map(l => l.ut))].length + ' út). ' +
-    'Kamera: ' + (State.stream ? 'élő kép' : 'telefon kamera-appja') + '. ' +
-    'Minden kép a rögzítés pillanatában letöltésbe is mentődik, ' +
-    'ezért böngészőadat-törlés esetén sem vész el.';
-
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => { /* offline gyorsítótár nélkül is megy */ });
+    navigator.serviceWorker.register('sw.js').catch(() => { /* gyorsítótár nélkül is megy */ });
   }
 }
 
 init();
+
+})();

@@ -133,10 +133,16 @@ valamint a Drive-ba másolható, átnevezett képeket készít. Semmit nem küld
         <div class="f"><label>Szelvény (m)</label><input id="eSz" type="number"></div>
       </div>
       <div class="row" style="margin-top:10px">
-        <div class="f"><label>Prioritás</label>
+        <div class="f"><label>Hibatípus</label>
+          <select id="eTipus">
+            <option value="BUR_KATYU">Kátyú (PONT)</option>
+            <option value="BUR_SULLYEDES">Süllyedés (VONAL)</option>
+            <option value="BUR_EGYENETLENSEG">Egyenetlen szakasz (VONAL)</option></select></div>
+        <div class="f"><label>Prioritás / állapot</label>
           <select id="ePrio"><option value="ALACSONY">ALACSONY → monitoring</option>
             <option value="KOZEPES">KOZEPES</option>
-            <option value="MAGAS">MAGAS → javítandó</option></select></div>
+            <option value="MAGAS">MAGAS → javítandó</option>
+            <option value="LEZART">LEZÁRT → javítás utáni fotó</option></select></div>
         <div class="f"><label>Sáv</label>
           <select id="eSav"><option value="">—</option>
             <option value="ELOZO_SAV">Előző sáv (A-1)</option>
