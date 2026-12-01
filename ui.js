@@ -1,6 +1,6 @@
 /* A verzió a beállítások alján és a fejlécben is látszik. Ha kérdés, hogy
    frissült-e a telefon, ezt kell megnézni — ne a viselkedésből következtessünk. */
-const VERZIO = 'v11';
+const VERZIO = 'v12';
 
 /* M6 Terepi rögzítő — felület, kamera, tárolás, Drive-feltöltés.
    Saját hatókörben fut: az index.html az app.js-t is betölti, és a közös
@@ -222,6 +222,13 @@ function rajzol() {
   const pk = P.pk === null ? '—' : G.pkStr(P.pk);
   const sz = G.szelvenyStr(P.szelveny);
   const acc = (!gpsOk || P.acc === null) ? 'GPS keresése…' : '±' + Math.round(P.acc) + ' m';
+  /* A pontatlan helyzet nem apró részlet: ebből származik az út és a szelvény.
+     Ha nem használható, ezt nem elég halványan odaírni. */
+  const gpsBaj = (P.acc !== null && !P.gpsHasznos)
+    ? 'GPS PONTATLAN (±' + Math.round(P.acc) + ' m) — nincs út és szelvény'
+    : ((P.acc !== null && !P.gpsJo)
+      ? 'GPS bizonytalan (±' + Math.round(P.acc) + ' m) — a szelvény téved néhány osztást'
+      : '');
   const src = pkSrcCimke();
 
   // nyitóképernyő
@@ -230,7 +237,8 @@ function rajzol() {
   $('hUtNev').textContent = (nev && nev !== P.ut) ? nev : '';
   $('hPk').textContent = pk === '—' ? '' : pk + ' pálya';
   $('hSz').textContent = sz;
-  $('hAcc').textContent = acc;
+  $('hAcc').textContent = gpsBaj || acc;
+  $('hAcc').className = gpsBaj ? (P.gpsHasznos ? 'pill warn' : 'pill bad') : '';
   $('hPkSrc').textContent = src.sz; $('hPkSrc').className = src.o;
   utGombok('hUtak');
 
@@ -238,7 +246,8 @@ function rajzol() {
   $('sUt').textContent = ut;
   $('sPk').textContent = pk;
   $('sSz').textContent = sz;
-  $('sAcc').textContent = acc;
+  $('sAcc').textContent = gpsBaj || acc;
+  $('sAcc').className = gpsBaj ? (P.gpsHasznos ? 'pill warn' : 'pill bad') : '';
   $('sPkSrc').textContent = src.sz; $('sPkSrc').className = src.o;
   $('sTipus').textContent = TIPUS_NEV[State.tipus] || State.tipus;
   $('sTipus').className = 'pill';
@@ -452,7 +461,16 @@ function pillanatPoz() {
   };
 }
 
+let gpsFigyelmeztetve = false;
 async function keszFelvetel(src) {
+  /* Nem tiltjuk meg a felvételt — a kép akkor is érték, ha a helyzet
+     bizonytalan, és terepen nem lehet modális ablakkal vitázni. De egyszer
+     el kell mondani, hogy ebből a felvételből hiányozni fog a szelvény. */
+  if (!G.Pos.gpsHasznos && !gpsFigyelmeztetve) {
+    gpsFigyelmeztetve = true;
+    toast('A GPS pontatlan: ehhez a képhez nem kerül út és szelvény. ' +
+      'A kép elkészül, a helyet az importálásnál kell megadni.', 9000);
+  }
   const sw = src.videoWidth || src.width, sh = src.videoHeight || src.height;
   if (!sw || !sh) { toast('Nem sikerült képet készíteni'); return; }
   const sc = Math.min(1, State.felb / Math.max(sw, sh));
@@ -1021,12 +1039,36 @@ function kotesek() {
     } catch (e) { toast('Nem sikerült: ' + (e.message || e), 6000); }
   };
   $('btnPush').onclick = () => sorFeldolgoz(true);
+  kot('btnKodBe', () => {
+    const be = ($('fKod').value || '').trim();
+    if (!be) { toast('Illeszd be a kapott beállítókódot'); return; }
+    let d;
+    try { d = JSON.parse(atob(be.replace(/\s+/g, ''))); }
+    catch (e) { toast('Ez nem érvényes beállítókód', 5000); return; }
+    if (!d || !d.u || !d.t) { toast('A kódból hiányzik a cím vagy a jelszó', 5000); return; }
+    State.url = d.u; State.tok = d.t;
+    localStorage.setItem('url', d.u); localStorage.setItem('tok', d.t);
+    $('fUrl').value = d.u; $('fTok').value = d.t;
+    $('fKod').value = '';
+    toast('Drive-híd beállítva — nyomd meg a Drive-híd tesztelése gombot', 6000);
+  });
   $('btnShare').onclick = async () => {
     if (!hidKesz()) { toast('Előbb állítsd be a Drive-híd címét és jelszavát'); return; }
     const link = location.origin + location.pathname +
       '#u=' + encodeURIComponent(State.url) + '&t=' + encodeURIComponent(State.tok);
-    const szoveg = 'M6 Terepi rögzítő — nyisd meg ezt a linket a telefonodon, tedd ki a ' +
-      'kezdőképernyőre, és add meg a monogramodat:\n\n' + link;
+    /* A link csak abban a böngészőben állítja be a hidat, amelyikben
+       megnyitják. Ha a kollégánk a chatalkalmazás saját böngészőjében nyitja
+       meg, majd a telefon böngészőjéből teszi ki a kezdőképernyőre, a
+       beállítás a másik tárolóban marad — ezért megy mellé a kód is, amit
+       bármikor, bárhol be lehet illeszteni a beállításoknál. */
+    const kod = btoa(JSON.stringify({ u: State.url, t: State.tok }));
+    const szoveg = 'M6 Terepi rögzítő\n\n' +
+      '1. Nyisd meg: ' + location.origin + location.pathname + '\n' +
+      '2. Tedd ki a kezdőképernyőre (Chrome menü → Alkalmazás telepítése)\n' +
+      '3. Beállítások → Drive → Beállítókód, illeszd be ezt, majd Alkalmaz:\n\n' +
+      kod + '\n\n' +
+      'Ha egy lépésben akarod, ez a link is beállítja — de csak abban a ' +
+      'böngészőben, amelyikben megnyitod:\n' + link;
     try {
       if (navigator.share) await navigator.share({ title: 'M6 Terepi rögzítő', text: szoveg });
       else { await navigator.clipboard.writeText(szoveg); toast('Link a vágólapon', 3000); }

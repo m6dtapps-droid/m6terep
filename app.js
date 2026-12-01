@@ -113,6 +113,7 @@ function projectToLine(L, lat, lon) {
 
 const Pos = {
   lat: null, lon: null, acc: null, heading: null, speed: null, ts: null,
+  gpsJo: false, gpsHasznos: false,
   ut: null, pk: null, szelveny: null, tavolsag: null,
   pkForras: 'auto',       // 'auto' | 'kezi'
   utForras: 'auto',
@@ -134,6 +135,17 @@ const UT_AJANLAS_M = 250;     // ezen belül kínálunk fel másik utat választ
 const UT_FIGYELMEZTET_M = 50; // a kézzel választott úttól ennyire már jelzünk
 const UT_ELENGED_M = 150;     // ennél távolabb a kézi választást elengedjük
 
+/* Pontossági kapu. Eddig nem volt, és ez hiba volt: egy ±2000 méteres,
+   hálózatból becsült helyzetből az app ugyanúgy kiszámolta az utat és a
+   szelvényt, mint egy ±5 méteresből — magabiztosan, és rosszul. Egy ilyen
+   mérés az M6-on bármelyik szomszédos utat eltalálja.
+
+   A két pálya 11,7 méterre van egymástól, a szelvények 25 méterenként
+   követik egymást. Ebből adódik a határ: 30 méter körül a szelvény még
+   egy-két osztásnyit téved, 80 fölött már az út sem biztos. */
+const GPS_JO_M = 30;        // eddig a szelvény is használható
+const GPS_HASZNOS_M = 80;   // eddig az út még elfogadható, de jelezzük
+
 /**
  * Új GPS-fix feldolgozása. Ez a függvény dönti el az utat, a pályát és a szelvényt.
  */
@@ -143,6 +155,8 @@ function updatePosition(fix) {
 
   Pos.lat = lat; Pos.lon = lon;
   Pos.acc = fix.coords.accuracy;
+  Pos.gpsJo = (Pos.acc !== null && Pos.acc <= GPS_JO_M);
+  Pos.gpsHasznos = (Pos.acc !== null && Pos.acc <= GPS_HASZNOS_M);
   Pos.speed = (typeof fix.coords.speed === 'number' && !isNaN(fix.coords.speed)) ? fix.coords.speed : null;
   Pos.ts = now;
 
@@ -175,6 +189,21 @@ function updatePosition(fix) {
   }
   const regiFix = !Pos._utolsoFixTs || (now - Pos._utolsoFixTs) > ELOZO_MAX_MS;
   Pos._utolsoFixTs = now;
+
+  /* --- A kapu. Használhatatlan mérésből nem vezetünk le helyet: inkább ne
+     legyen adat, mint legyen rossz. A kézi útválasztás viszont megmarad —
+     az a felhasználó tudása, nem a GPS-é. --- */
+  if (!Pos.gpsHasznos) {
+    Pos.ut = Pos.utLock || null;
+    Pos.pk = Pos.pkLock !== null ? Pos.pkLock : null;
+    Pos.szelveny = null;
+    Pos.tavolsag = null;
+    Pos.utJeloltek = [];
+    Pos.utFigyelmeztet = false;
+    Pos.utForras = Pos.utLock ? 'kezi' : 'auto';
+    Pos.pkForras = Pos.pkLock !== null ? 'kezi' : 'auto';
+    return;
+  }
 
   /* --- jelöltek MINDEN vonalra, a kézi választástól függetlenül: tudnunk kell,
      van-e közelebb másik út, különben nem tudunk figyelmeztetni --- */
@@ -339,6 +368,7 @@ function idoFajl(d) {
 
 window.TerepGeo = {
   decodeData, updatePosition, Pos, pkValt, pkAuto, pkMegbizhato, utValaszt, utAuto,
+  GPS_JO_M, GPS_HASZNOS_M,
   szelvenyStr, pkStr, utStr, idoStr, idoFajl, haversine, LINES,
   get UTNEV() { return UTNEV; },
 };

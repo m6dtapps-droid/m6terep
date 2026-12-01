@@ -1,0 +1,13 @@
+{
+  "name": "M6 Terepi rögzítő — BÉTA",
+  "short_name": "M6 BÉTA",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#141018",
+  "theme_color": "#141018",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
