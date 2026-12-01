@@ -4,7 +4,7 @@
    (import.html, import.js) SOHA nem kerül gyorsítótárba — az asztali gépen
    fut, mindig van hálózat, és a bennragadt régi verzió több kárt okoz,
    mint amennyi hasznot az offline működés ott hozna. */
-const CACHE = 'terep-v9';
+const CACHE = 'terep-v10';
 const FILES = ['./', './index.html', './data.js', './app.js', './ui.js', './manifest.json', './icon.svg'];
 const KIHAGY = ['import.html', 'import.js'];
 

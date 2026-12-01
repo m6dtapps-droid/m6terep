@@ -69,9 +69,14 @@
   #statusSub{margin-top:3px;font-size:12px;color:var(--dim);display:flex;gap:9px;flex-wrap:wrap;
     align-items:center;overflow:hidden}
   #sAcc{max-width:58vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  #sKilep,#sHome{padding:3px 9px;border:1px solid var(--line);border-radius:8px;font-size:13px;color:var(--dim)}
-  #sHome{font-size:17px;line-height:1;padding:2px 10px}
-  #sKilep.keszen{border-color:var(--bad);color:var(--bad)}
+  /* Terepen, kézzel, menet közben kell eltalálni őket: 44 px az a méret,
+     ami alatt a koppintás már bizonytalan. */
+  #sKilep,#sHome{min-width:46px;min-height:40px;padding:0 13px;border:1px solid var(--line);
+    border-radius:10px;font-size:20px;line-height:1;color:var(--txt);
+    background:rgba(255,255,255,.07);display:inline-flex;align-items:center;justify-content:center}
+  #sKilep.keszen{border-color:var(--bad);color:var(--bad);background:rgba(239,83,80,.14)}
+  .pill.tap{border-style:solid;padding:5px 10px;min-height:30px}
+  .pill.tap:active{background:rgba(255,255,255,.14)}
   #flip{margin-left:auto;padding:5px 11px;border:1px solid var(--line);border-radius:8px;
     font-size:12.5px;background:rgba(255,255,255,.06)}
   #sUtak{margin-top:7px;display:flex;gap:6px;flex-wrap:wrap}
@@ -88,7 +93,8 @@
   .corner b{font-size:18px;color:var(--txt);font-variant-numeric:tabular-nums}
   .cbtn{padding:8px 11px;border-radius:10px;background:rgba(10,12,16,.7);border:1px solid var(--line)}
   #lencse{position:absolute;right:16px;bottom:calc(112px + var(--safe-b));z-index:3;
-    padding:8px 12px;border-radius:10px;background:rgba(10,12,16,.75);border:1px solid var(--line);font-size:12.5px}
+    min-height:40px;padding:0 14px;border-radius:10px;background:rgba(10,12,16,.78);
+    border:1px solid var(--line);font-size:13.5px;font-variant-numeric:tabular-nums}
 
   @media (orientation:landscape){
     #shutterWrap{left:auto;right:0;top:0;bottom:0;width:auto;flex-direction:column;
@@ -200,7 +206,7 @@
     <div id="hSz">—</div>
     <div id="hMeta">
       <span class="pill" id="hAcc">GPS keresése…</span>
-      <span class="pill" id="hPkSrc"></span>
+      <button class="pill" id="hPkSrc"></button>
     </div>
     <div id="hUtak"></div>
   </div>
@@ -237,7 +243,7 @@
     </div>
     <div id="statusSub">
       <span id="sAcc">GPS keresése…</span>
-      <span class="pill" id="sPkSrc">—</span>
+      <button class="pill" id="sPkSrc">—</button>
       <span class="pill" id="sTipus"></span>
       <span id="sOff"></span>
       <span class="pill" id="sUp"></span>
@@ -361,6 +367,10 @@
           <option value="mindig">Mindig, letöltési értesítéssel</option>
           <option value="soha">Soha</option>
         </select></div>
+      <div class="field"><label>Objektív</label>
+        <select id="fLencse"></select></div>
+      <button class="big" id="btnLencse">Látószögek felmérése</button>
+      <p class="note" id="camDiag"></p>
       <button class="big" id="btnCam">Kamera újraindítása</button>
     </div>
 

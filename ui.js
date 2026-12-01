@@ -45,8 +45,9 @@ const State = {
   lane: localStorage.getItem('lane') || '',
   tipus: 'BUR_KATYU',
   mod: null,
-  lencseIdx: 0,
-  lencsek: [],
+  lencsek: [],      // csak a hátsó kamerák
+  nezetek: [],      // [{deviceId, zoom, cimke}] — ezen lépteti a Látószög gomb
+  nezetIdx: 0,
   pending: null,
   tetelek: [],
   stream: null,
@@ -153,9 +154,22 @@ function startGps() {
 
 function pkSrcCimke() {
   const P = G.Pos;
-  if (P.pkForras === 'kezi') return { sz: 'pálya: kézi', o: 'pill ok' };
-  if (G.pkMegbizhato()) return { sz: 'pálya: menetirány', o: 'pill ok' };
-  return { sz: 'pálya: BIZONYTALAN', o: 'pill warn' };
+  if (P.pkForras === 'kezi') return { sz: 'pálya: kézi ✕', o: 'pill ok tap' };
+  if (G.pkMegbizhato()) return { sz: 'pálya: menetirány', o: 'pill ok tap' };
+  return { sz: 'pálya: BIZONYTALAN', o: 'pill warn tap' };
+}
+
+/* A pálya-címke egyben kapcsoló: kézi állapotban visszaadja az automatikát,
+   automatikában átvált kézire. Így nem kell külön megtanulni, hol a visszaút. */
+function pkSrcKoppint() {
+  if (G.Pos.pkForras === 'kezi') {
+    G.pkAuto();
+    toast('Pálya: automatikus (menetirányból)');
+  } else {
+    G.pkValt();
+    toast('Pálya: ' + G.pkStr(G.Pos.pk) + ' (kézi) — koppints újra az automatikához', 3500);
+  }
+  rajzol();
 }
 
 /** Közeli utak felkínálása. Csak akkor rajzolunk gombokat, ha tényleg
@@ -187,6 +201,14 @@ function utGombok(hova) {
       toast(P.utForras === 'kezi' ? 'Út rögzítve: ' + P.ut : 'Út: automatikus');
     };
     el.appendChild(b);
+  }
+  /* Kézi útválasztásból a visszaút eddig csak a kijelölt gomb újbóli
+     megkoppintása volt — azt nem találja meg az ember. Kapjon külön gombot. */
+  if (P.utForras === 'kezi') {
+    const a = document.createElement('button');
+    a.textContent = 'automatikus';
+    a.onclick = () => { G.utAuto(); rajzol(); toast('Út: automatikus'); };
+    el.appendChild(a);
   }
 }
 
@@ -233,35 +255,164 @@ function stopCam() {
   }
 }
 
-async function lencsekFelder() {
+/* A telefon több kamerát listáz, mint amire szükség van: szelfit és makrót is.
+   Csak a hátsókat tartjuk meg. A facingMode a megbízható jel — a feliratra
+   ("camera2 0, facing back") csak akkor hagyatkozunk, ha a képesség nincs meg. */
+function hatsoKamera(d) {
+  try {
+    const c = d.getCapabilities && d.getCapabilities();
+    if (c && c.facingMode && c.facingMode.length) return c.facingMode.indexOf('environment') >= 0;
+  } catch (e) { /* nincs getCapabilities — jöhet a felirat */ }
+  return /back|rear|environment|h[áa]ts[óo]/i.test(d.label || '');
+}
+
+/* A nagy látószöget nem lehet API-ból megkérdezni. Két helyen lehet:
+   vagy külön kameraként van listázva, vagy a főkamera 1 alatti zoomot engedélyez.
+   Mindkettőt végigpróbáljuk egyszer, és az eredményt eltároljuk — a telefon
+   kameráinak képessége nem változik, így csak az első indításnál van költsége. */
+function kepessegTar() {
+  try { return JSON.parse(localStorage.getItem('kamKepes') || '{}'); } catch (e) { return {}; }
+}
+function kepessegMent(t) {
+  try { localStorage.setItem('kamKepes', JSON.stringify(t)); } catch (e) { /* tele a tároló */ }
+}
+
+async function kepessegMer(deviceId) {
+  let st = null;
+  try {
+    st = await navigator.mediaDevices.getUserMedia({
+      video: { deviceId: { exact: deviceId } }, audio: false,
+    });
+    const c = st.getVideoTracks()[0].getCapabilities();
+    return {
+      w: (c.width && c.width.max) || 0,
+      zmin: (c.zoom && c.zoom.min) || 1,
+      zmax: (c.zoom && c.zoom.max) || 1,
+    };
+  } catch (e) {
+    return null;
+  } finally {
+    if (st) for (const t of st.getTracks()) { try { t.stop(); } catch (e2) { /* már leállt */ } }
+  }
+}
+
+async function lencsekFelder(merjen) {
   try {
     const d = await navigator.mediaDevices.enumerateDevices();
-    State.lencsek = d.filter(x => x.kind === 'videoinput');
-    $('lencse').classList.toggle('hide', State.lencsek.length < 2);
-  } catch (e) { /* engedély nélkül nem listáz; a gomb rejtve marad */ }
+    const videok = d.filter(x => x.kind === 'videoinput');
+    const hatso = videok.filter(hatsoKamera);
+    State.lencsek = hatso.length ? hatso : videok;   // ha nem derül ki, inkább mindet
+    /* Mérni csak akkor szabad, ha nincs élő kép: a telefon nem ad ki két
+       hátsó kamerát egyszerre, és a mérés elvenné a futó előnézetet. */
+    if (merjen && !State.stream) await nezetekEpit();
+    else nezetekEpit(true);
+    return State.lencsek.length;
+  } catch (e) {
+    return 0;   // engedély nélkül nem listáz; a gomb rejtve marad
+  }
+}
+
+/* A nézetlista: minden hátsó kamera, és ahol a zoom 1 alá megy, ott egy
+   külön nagylátószögű nézet is. Gyorsan (mérés nélkül) és lassan (méréssel)
+   is építhető — a gyors a már ismert képességekből dolgozik. */
+async function nezetekEpit(csakTarbol) {
+  const tar = kepessegTar();
+  const lista = [];
+  for (let i = 0; i < State.lencsek.length; i++) {
+    const l = State.lencsek[i];
+    let k = tar[l.deviceId];
+    if (!k && !csakTarbol) {
+      k = await kepessegMer(l.deviceId);
+      if (k) { tar[l.deviceId] = k; kepessegMent(tar); }
+    }
+    lista.push({ deviceId: l.deviceId, zoom: null, cimke: 'hátsó ' + (i + 1) });
+    if (k && k.zmin < 0.95) {
+      lista.push({
+        deviceId: l.deviceId, zoom: k.zmin,
+        cimke: 'hátsó ' + (i + 1) + ' · ' + k.zmin.toFixed(1).replace('.', ',') + '×',
+      });
+    }
+  }
+  State.nezetek = lista;
+  const mentett = localStorage.getItem('nezetCimke');
+  if (mentett) {
+    const h = lista.findIndex(n => n.cimke === mentett);
+    if (h >= 0) State.nezetIdx = h;
+  }
+  if (State.nezetIdx >= lista.length) State.nezetIdx = 0;
+  $('lencse').classList.toggle('hide', lista.length < 2);
+  if (lista.length > 1) $('lencse').textContent = lista[State.nezetIdx].cimke;
+  camLista();
 }
 
 async function startCam(csendben) {
   stopCam();
   const vid = { width: { ideal: State.felb }, height: { ideal: State.felb } };
-  const valasztott = State.lencsek[State.lencseIdx];
-  if (valasztott && valasztott.deviceId) vid.deviceId = { exact: valasztott.deviceId };
+  const nezet = State.nezetek[State.nezetIdx];
+  if (nezet && nezet.deviceId) vid.deviceId = { exact: nezet.deviceId };
   else vid.facingMode = { ideal: 'environment' };
   try {
     State.stream = await navigator.mediaDevices.getUserMedia({ video: vid, audio: false });
     const v = $('video');
     v.srcObject = State.stream;
     await v.play().catch(() => { /* a watchdog újrapróbálja */ });
+    const tr = State.stream.getVideoTracks()[0];
+    /* A nagy látószög zoommal: a beállítást a kép elindulása után kell kérni,
+       és ha a készülék nem engedi, az nem hiba — a normál látószög marad. */
+    if (nezet && nezet.zoom) {
+      try { await tr.applyConstraints({ advanced: [{ zoom: nezet.zoom }] }); }
+      catch (e) { /* ez a kamera mégsem engedi */ }
+    }
     for (const t of State.stream.getTracks()) {
       t.onended = () => { if (!document.hidden) startCam(true); };
     }
     camWatch.utolso = -1; camWatch.holt = 0;
-    if (!State.lencsek.length) lencsekFelder();
+    /* Az engedély megadása előtt a telefon felirat nélkül, hiányos
+       képességekkel listáz, így a hátsó kamerákat nem lehet kiszűrni.
+       Az első sikeres indítás után tehát újra kell kérni a listát. */
+    if (!State.lencsek.length || State.lencsek.some(l => !l.label)) lencsekFelder(false);
     return true;
   } catch (e) {
     if (!csendben) toast('Kamera nem indult: ' + e.name + ' — a gomb a telefon kameráját nyitja', 5000);
     return false;
   }
+}
+
+async function nezetValt(idx) {
+  if (!State.nezetek.length) return;
+  State.nezetIdx = Math.max(0, Math.min(idx, State.nezetek.length - 1));
+  const n = State.nezetek[State.nezetIdx];
+  localStorage.setItem('nezetCimke', n.cimke);
+  $('lencse').textContent = n.cimke;
+  const sel = $('fLencse'); if (sel) sel.value = String(State.nezetIdx);
+  const ok = await startCam(true);
+  toast(ok ? 'Látószög: ' + n.cimke : 'Ez a kamera nem indult el', ok ? 1800 : 4000);
+}
+
+/* A beállításokban kiírjuk, mit jelentett be a telefon. Ha a nagy látószög
+   mégsem jelenik meg, ebből derül ki, hogy a készülék nem is kínálja fel. */
+function camLista() {
+  const sel = $('fLencse');
+  if (sel) {
+    sel.innerHTML = '';
+    State.nezetek.forEach((n, i) => {
+      const o = document.createElement('option');
+      o.value = String(i); o.textContent = n.cimke;
+      sel.appendChild(o);
+    });
+    sel.value = String(State.nezetIdx);
+  }
+  const d = $('camDiag');
+  if (!d) return;
+  if (!State.lencsek.length) { d.textContent = 'Kameralista még nincs — a kamera engedélye kell hozzá.'; return; }
+  const tar = kepessegTar();
+  d.textContent = State.lencsek.map((l, i) => {
+    const k = tar[l.deviceId];
+    return 'hátsó ' + (i + 1) + ': ' +
+      (k ? (k.w ? k.w + ' px' : 'ismeretlen felbontás') +
+        ', zoom ' + k.zmin.toFixed(2) + '–' + k.zmax.toFixed(2)
+        : 'még nincs felmérve');
+  }).join(' · ');
 }
 
 /* Befagyás-figyelő: ha a videó ideje három ellenőrzésen át (kb. 6 mp) nem
@@ -757,15 +908,14 @@ function kotesek() {
     if (State.stream) keszFelvetel($('video')); else fallbackCapture();
   };
   $('flip').onclick = () => { G.pkValt(); rajzol(); toast('Pálya: ' + G.pkStr(G.Pos.pk) + ' (kézi)'); };
+  $('sPkSrc').onclick = pkSrcKoppint;
+  $('hPkSrc').onclick = pkSrcKoppint;
   $('cancel').onclick = megse;
   $('sKilep').onclick = () => kilepes($('sKilep'));
-  $('sHome').onclick = () => { show('scStart'); rajzol(); };
-  $('lencse').onclick = async () => {
-    if (State.lencsek.length < 2) return;
-    State.lencseIdx = (State.lencseIdx + 1) % State.lencsek.length;
-    const ok = await startCam(true);
-    toast(ok ? 'Objektív ' + (State.lencseIdx + 1) + ' / ' + State.lencsek.length : 'Nem sikerült váltani');
-  };
+  /* A nyitóképernyőre visszalépés egyben kilépés a módból: így a következő
+     indítás ott nyit, ahol a munkát hagytuk, nem ugrik vissza a fotózásba. */
+  $('sHome').onclick = () => { State.mod = null; napiMent(); show('scStart'); rajzol(); };
+  $('lencse').onclick = () => nezetValt((State.nezetIdx + 1) % State.nezetek.length);
   for (const b of document.querySelectorAll('.prios button')) b.onclick = () => ment(b.dataset.prio);
   for (const b of document.querySelectorAll('#tipusGombok button')) {
     b.onclick = () => {
@@ -867,6 +1017,20 @@ function kotesek() {
       if (navigator.share) await navigator.share({ title: 'M6 Terepi rögzítő', text: szoveg });
       else { await navigator.clipboard.writeText(szoveg); toast('Link a vágólapon', 3000); }
     } catch (e) { /* megszakította a megosztást */ }
+  };
+  const selL = $('fLencse');
+  if (selL) selL.onchange = e => nezetValt(parseInt(e.target.value, 10));
+  $('btnLencse').onclick = async () => {
+    const voltKep = !!State.stream;
+    stopCam();
+    toast('Látószögek felmérése…', 8000);
+    await lencsekFelder(true);
+    const wide = State.nezetek.filter(n => n.zoom).length;
+    toast(wide
+      ? State.nezetek.length + ' nézet, ebből ' + wide + ' nagylátószögű'
+      : State.nezetek.length + ' hátsó kamera — nagy látószöget a telefon nem kínál fel', 6000);
+    if (voltKep) await startCam(true);
+    camLista();
   };
   $('btnCam').onclick = async () => {
     const ok = await startCam();
@@ -993,7 +1157,7 @@ async function init() {
   if (volt && State.mod === 'gyors') { show('scCap'); await startCam(); }
   else { show('scStart'); }
 
-  lencsekFelder();
+  lencsekFelder(!State.stream);   // ha nem fut élő kép, mindjárt fel is mérjük
   diagFrissit();
   if (hidKesz()) userekFrissit(true).then(() => userSelectFeltolt());
   sorFeldolgoz(false);
