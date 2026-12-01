@@ -1,6 +1,6 @@
 /* A verzió a beállítások alján és a fejlécben is látszik. Ha kérdés, hogy
    frissült-e a telefon, ezt kell megnézni — ne a viselkedésből következtessünk. */
-const VERZIO = 'v12';
+const VERZIO = 'v18';
 
 /* M6 Terepi rögzítő — felület, kamera, tárolás, Drive-feltöltés.
    Saját hatókörben fut: az index.html az app.js-t is betölti, és a közös
@@ -49,9 +49,7 @@ const State = {
   lane: localStorage.getItem('lane') || '',
   tipus: 'BUR_KATYU',
   mod: null,
-  lencsek: [],      // csak a hátsó kamerák
-  nezetek: [],      // [{deviceId, zoom, cimke}] — ezen lépteti a Látószög gomb
-  nezetIdx: 0,
+  lencsek: [],      // a hátsó kamerák
   pending: null,
   tetelek: [],
   stream: null,
@@ -246,6 +244,16 @@ function rajzol() {
   $('sUt').textContent = ut;
   $('sPk').textContent = pk;
   $('sSz').textContent = sz;
+  const ellJel = $('sEllJel');
+  if (ellJel) {
+    const v = (State.mod === 'ellenor') ? ELL.valasztott : null;
+    ellJel.classList.toggle('hide', !v);
+    if (v) {
+      ellJel.textContent = 'ehhez: ' + v.ut + ' ' + G.pkStr(parseInt(v.oldal, 10)) + ' ' +
+        (isFinite(v.szelveny) ? G.szelvenyStr(v.szelveny) : '') +
+        ' · ' + (v.leiras || v.tipus || '');
+    }
+  }
   $('sAcc').textContent = gpsBaj || acc;
   $('sAcc').className = gpsBaj ? (P.gpsHasznos ? 'pill warn' : 'pill bad') : '';
   $('sPkSrc').textContent = src.sz; $('sPkSrc').className = src.o;
@@ -279,103 +287,32 @@ function hatsoKamera(d) {
   return /back|rear|environment|h[áa]ts[óo]/i.test(d.label || '');
 }
 
-/* A nagy látószöget nem lehet API-ból megkérdezni. Két helyen lehet:
-   vagy külön kameraként van listázva, vagy a főkamera 1 alatti zoomot engedélyez.
-   Mindkettőt végigpróbáljuk egyszer, és az eredményt eltároljuk — a telefon
-   kameráinak képessége nem változik, így csak az első indításnál van költsége. */
-function kepessegTar() {
-  try { return JSON.parse(localStorage.getItem('kamKepes') || '{}'); } catch (e) { return {}; }
-}
-function kepessegMent(t) {
-  try { localStorage.setItem('kamKepes', JSON.stringify(t)); } catch (e) { /* tele a tároló */ }
-}
-
-async function kepessegMer(deviceId) {
-  let st = null;
-  try {
-    st = await navigator.mediaDevices.getUserMedia({
-      video: { deviceId: { exact: deviceId } }, audio: false,
-    });
-    const c = st.getVideoTracks()[0].getCapabilities();
-    return {
-      w: (c.width && c.width.max) || 0,
-      zmin: (c.zoom && c.zoom.min) || 1,
-      zmax: (c.zoom && c.zoom.max) || 1,
-    };
-  } catch (e) {
-    return null;
-  } finally {
-    if (st) for (const t of st.getTracks()) { try { t.stop(); } catch (e2) { /* már leállt */ } }
-  }
-}
-
-async function lencsekFelder(merjen) {
+/* A nagy látószögű objektívet a Chrome nem adja ki az Android kamerarétegéből:
+   a telefon csak a fő- és a makrókamerát listázza, és 1 alatti zoomot sem
+   engedélyez. Objektívválasztás ezért nincs — a főkamerát használjuk. */
+async function lencsekFelder() {
   try {
     const d = await navigator.mediaDevices.enumerateDevices();
     const videok = d.filter(x => x.kind === 'videoinput');
     const hatso = videok.filter(hatsoKamera);
-    State.lencsek = hatso.length ? hatso : videok;   // ha nem derül ki, inkább mindet
-    /* Mérni csak akkor szabad, ha nincs élő kép: a telefon nem ad ki két
-       hátsó kamerát egyszerre, és a mérés elvenné a futó előnézetet. */
-    if (merjen && !State.stream) await nezetekEpit();
-    else nezetekEpit(true);
+    State.lencsek = hatso.length ? hatso : videok;
     return State.lencsek.length;
   } catch (e) {
-    return 0;   // engedély nélkül nem listáz; a gomb rejtve marad
+    return 0;   // engedély nélkül nem listáz
   }
-}
-
-/* A nézetlista: minden hátsó kamera, és ahol a zoom 1 alá megy, ott egy
-   külön nagylátószögű nézet is. Gyorsan (mérés nélkül) és lassan (méréssel)
-   is építhető — a gyors a már ismert képességekből dolgozik. */
-async function nezetekEpit(csakTarbol) {
-  const tar = kepessegTar();
-  const lista = [];
-  for (let i = 0; i < State.lencsek.length; i++) {
-    const l = State.lencsek[i];
-    let k = tar[l.deviceId];
-    if (!k && !csakTarbol) {
-      k = await kepessegMer(l.deviceId);
-      if (k) { tar[l.deviceId] = k; kepessegMent(tar); }
-    }
-    lista.push({ deviceId: l.deviceId, zoom: null, cimke: 'hátsó ' + (i + 1) });
-    if (k && k.zmin < 0.95) {
-      lista.push({
-        deviceId: l.deviceId, zoom: k.zmin,
-        cimke: 'hátsó ' + (i + 1) + ' · ' + k.zmin.toFixed(1).replace('.', ',') + '×',
-      });
-    }
-  }
-  State.nezetek = lista;
-  const mentett = localStorage.getItem('nezetCimke');
-  if (mentett) {
-    const h = lista.findIndex(n => n.cimke === mentett);
-    if (h >= 0) State.nezetIdx = h;
-  }
-  if (State.nezetIdx >= lista.length) State.nezetIdx = 0;
-  $('lencse').classList.toggle('hide', lista.length < 2);
-  if (lista.length > 1) $('lencse').textContent = lista[State.nezetIdx].cimke;
-  camLista();
 }
 
 async function startCam(csendben) {
   stopCam();
   const vid = { width: { ideal: State.felb }, height: { ideal: State.felb } };
-  const nezet = State.nezetek[State.nezetIdx];
-  if (nezet && nezet.deviceId) vid.deviceId = { exact: nezet.deviceId };
+  const kam = State.lencsek[0];
+  if (kam && kam.deviceId) vid.deviceId = { exact: kam.deviceId };
   else vid.facingMode = { ideal: 'environment' };
   try {
     State.stream = await navigator.mediaDevices.getUserMedia({ video: vid, audio: false });
     const v = $('video');
     v.srcObject = State.stream;
     await v.play().catch(() => { /* a watchdog újrapróbálja */ });
-    const tr = State.stream.getVideoTracks()[0];
-    /* A nagy látószög zoommal: a beállítást a kép elindulása után kell kérni,
-       és ha a készülék nem engedi, az nem hiba — a normál látószög marad. */
-    if (nezet && nezet.zoom) {
-      try { await tr.applyConstraints({ advanced: [{ zoom: nezet.zoom }] }); }
-      catch (e) { /* ez a kamera mégsem engedi */ }
-    }
     for (const t of State.stream.getTracks()) {
       t.onended = () => { if (!document.hidden) startCam(true); };
     }
@@ -383,49 +320,12 @@ async function startCam(csendben) {
     /* Az engedély megadása előtt a telefon felirat nélkül, hiányos
        képességekkel listáz, így a hátsó kamerákat nem lehet kiszűrni.
        Az első sikeres indítás után tehát újra kell kérni a listát. */
-    if (!State.lencsek.length || State.lencsek.some(l => !l.label)) lencsekFelder(false);
+    if (!State.lencsek.length || State.lencsek.some(l => !l.label)) lencsekFelder();
     return true;
   } catch (e) {
     if (!csendben) toast('Kamera nem indult: ' + e.name + ' — a gomb a telefon kameráját nyitja', 5000);
     return false;
   }
-}
-
-async function nezetValt(idx) {
-  if (!State.nezetek.length) return;
-  State.nezetIdx = Math.max(0, Math.min(idx, State.nezetek.length - 1));
-  const n = State.nezetek[State.nezetIdx];
-  localStorage.setItem('nezetCimke', n.cimke);
-  $('lencse').textContent = n.cimke;
-  const sel = $('fLencse'); if (sel) sel.value = String(State.nezetIdx);
-  const ok = await startCam(true);
-  toast(ok ? 'Látószög: ' + n.cimke : 'Ez a kamera nem indult el', ok ? 1800 : 4000);
-}
-
-/* A beállításokban kiírjuk, mit jelentett be a telefon. Ha a nagy látószög
-   mégsem jelenik meg, ebből derül ki, hogy a készülék nem is kínálja fel. */
-function camLista() {
-  const sel = $('fLencse');
-  if (sel) {
-    sel.innerHTML = '';
-    State.nezetek.forEach((n, i) => {
-      const o = document.createElement('option');
-      o.value = String(i); o.textContent = n.cimke;
-      sel.appendChild(o);
-    });
-    sel.value = String(State.nezetIdx);
-  }
-  const d = $('camDiag');
-  if (!d) return;
-  if (!State.lencsek.length) { d.textContent = 'Kameralista még nincs — a kamera engedélye kell hozzá.'; return; }
-  const tar = kepessegTar();
-  d.textContent = State.lencsek.map((l, i) => {
-    const k = tar[l.deviceId];
-    return 'hátsó ' + (i + 1) + ': ' +
-      (k ? (k.w ? k.w + ' px' : 'ismeretlen felbontás') +
-        ', zoom ' + k.zmin.toFixed(2) + '–' + k.zmax.toFixed(2)
-        : 'még nincs felmérve');
-  }).join(' · ');
 }
 
 /* Befagyás-figyelő: ha a videó ideje három ellenőrzésen át (kb. 6 mp) nem
@@ -517,6 +417,7 @@ async function ment(prio) {
   const p = State.pending;
   if (!p) return;
   if (State.tipus === 'VEGYES' && !p.tipus) { toast('Előbb válaszd ki, mi ez'); return; }
+  const resz = reszletAdat();   // a panel ürítése előtt kell kiolvasni
   State.pending = null;
   $('prio').classList.remove('on');
   $('freeze').style.display = 'none';
@@ -544,6 +445,11 @@ async function ment(prio) {
     kezelesimod: PRIO_KEZ[prio],
     statusz: lezart ? 'LEZART' : 'NYITOTT',
     sav: State.lane || '', elemtipus: State.lane ? LANE_ELEM[State.lane] : '',
+    megjegyzes: resz.megjegyzes,
+    katyu_hossz_cm: resz.hossz, katyu_szelesseg_cm: resz.szel, katyu_melyseg_cm: resz.mely,
+    /* Ellenőrzés módban a felvétel egy MÁR LÉTEZŐ hibához tartozik: az
+       importáló ebből tudja, hogy nem kell új Hibak sort nyitni. */
+    hiba_id: (State.mod === 'ellenor' && ELL.valasztott) ? ELL.valasztott.id : '',
     pk_forras: pos.pkForras, pk_biztos: pos.pkBiztos ? 1 : 0,
     feltoltve: 0, hiba: '', blob,
   };
@@ -555,7 +461,17 @@ async function ment(prio) {
   const kellLetoltes = State.dl === 'mindig' || (State.dl === 'auto' && !hidKesz());
   if (kellLetoltes) letolt(blob, nev);
 
-  toast(szTxt + ' · ' + PRIO_NEV[prio] + ' mentve', 1400);
+  reszletUrit();   // a következő felvétel ne örökölje az előző méreteit
+  if (State.mod === 'ellenor' && ELL.valasztott) {
+    /* Elengedjük a kiválasztást, és visszamegyünk a listára: enélkül a
+       következő fotó csendben ugyanahhoz a hibához kapcsolódna. */
+    ELL.valasztott = null;
+    show('scEll');
+    modsavRajzol();
+    ellRajzol();
+  }
+  const osszegzes = reszletSzoveg(resz);
+  toast(szTxt + ' · ' + PRIO_NEV[prio] + (osszegzes ? ' · ' + osszegzes : '') + ' mentve', 1800);
   sorFeldolgoz(false);
 }
 
@@ -563,6 +479,7 @@ function megse() {
   State.pending = null;
   $('prio').classList.remove('on');
   $('freeze').style.display = 'none';
+  reszletUrit();
 }
 
 function szamlalok() {
@@ -576,7 +493,8 @@ function szamlalok() {
 const CSV_FEJ = ['uuid', 'ido', 'monogram', 'hibatipus', 'ut_id', 'oldalkod', 'szelveny_m',
   'lat', 'lon', 'pontossag_m', 'uttol_m', 'prioritas', 'kezelesimod',
   'keresztmetszeti_hely', 'elemtipus', 'pk_forras', 'pk_biztos', 'fajlnev',
-  'statusz', 'hibatipus_valasztott', 'felhasznalo_id'];
+  'statusz', 'hibatipus_valasztott', 'felhasznalo_id', 'megjegyzes',
+  'katyu_hossz_cm', 'katyu_szelesseg_cm', 'katyu_melyseg_cm', 'hiba_id'];
 
 /** Egy tétel egy oszlopának értéke. A CSV-export és a Drive-feltöltés is ezt
     használja, hogy a kettő soha ne csússzon el egymástól. */
@@ -586,6 +504,11 @@ function csvErtek(t, k) {
     case 'ido': return t.ido;
     case 'monogram': return t.mono;
     case 'felhasznalo_id': return t.userId || '';
+    case 'megjegyzes': return t.megjegyzes || '';
+    case 'katyu_hossz_cm': return t.katyu_hossz_cm == null ? '' : t.katyu_hossz_cm;
+    case 'katyu_szelesseg_cm': return t.katyu_szelesseg_cm == null ? '' : t.katyu_szelesseg_cm;
+    case 'katyu_melyseg_cm': return t.katyu_melyseg_cm == null ? '' : t.katyu_melyseg_cm;
+    case 'hiba_id': return t.hiba_id || '';
     case 'hibatipus': return t.hibatipus || '';
     case 'hibatipus_valasztott': return t.hibatipus_valasztott || '';
     case 'ut_id': return t.ut || '';
@@ -685,6 +608,49 @@ async function sorFeldolgoz(kezi) {
     upStatus();
     if (kezi) toast(ok + ' feltöltve' + (rossz ? ', ' + rossz + ' sikertelen' : ''), 2600);
   }
+  if (ok) allapotFrissit(false);   // hátha a korábbiakkal közben történt valami
+}
+
+/* Visszacsatolás az asztali oldalról. Eddig egyirányú volt a dolog: a telefon
+   feltöltött, és utána semmit nem tudott arról, mi lett a képpel. Ezért a
+   tétellista és a telefon tárolója a nap végén is tele maradt, kézzel kellett
+   takarítani — és közben nem volt látszó különbség a feldolgozott és a még
+   várakozó tétel között.
+
+   Innentől a telefon megkérdezi a naplót. Amiről kiderül, hogy készen van
+   vagy elvetettük, annak a KÉPÉT eldobja (az foglalja a helyet), a sort
+   viszont megtartja a napi listában, jelöléssel — hogy a bejárás végén
+   látszódjon, mi történt, és ne tűnjön el a munka nyomtalanul. */
+const ALLAPOT_NEV = { kesz: 'feldolgozva', elvetve: 'elvetve', torolve: 'törölve' };
+
+async function allapotFrissit(kezi) {
+  if (!hidKesz()) { if (kezi) toast('A Drive-híd nincs beállítva'); return; }
+  const varok = State.tetelek.filter(t => t.feltoltve && !t.allapot);
+  if (!varok.length) { if (kezi) toast('Nincs mit frissíteni'); return; }
+  try {
+    const j = await hid('allapotok', { uuidk: varok.map(t => t.uuid) }, 30000);
+    const all = j.allapotok || {};
+    let takaritva = 0;
+    for (const t of varok) {
+      const a = all[t.uuid];
+      if (!a || a === 'uj') continue;
+      t.allapot = a;
+      if (t.blob && (a === 'kesz' || a === 'elvetve' || a === 'torolve')) {
+        t.blob = null;          // a kép helye felszabadul, a sor megmarad
+        takaritva++;
+      }
+      await dbPut(t);
+    }
+    szamlalok();
+    if (kezi || takaritva) {
+      toast(takaritva
+        ? takaritva + ' kép helye felszabadult — az asztali oldalon feldolgozva'
+        : 'Nincs új állapot', 3000);
+    }
+    if ($('scList').classList.contains('on')) rajzolLista();
+  } catch (e) {
+    if (kezi) toast('Állapotok nem frissültek: ' + e.message, 4000);
+  }
 }
 
 /** Már feltöltött tétel módosításának visszaszinkronizálása. */
@@ -737,6 +703,20 @@ function userValaszt(u) {
   localStorage.setItem('mono', State.mono);
   $('fMono').value = State.mono;
   $('fUser').value = State.userId;
+  monoKiir();
+}
+
+/* A monogram a felhasználó adata, nem külön beállítás — a törzsadatból jön.
+   A kézi mező csak akkor kell, ha nincs kiválasztott felhasználó: ilyenkor
+   a Drive-híd sincs beállítva, és a fájlnévbe mégis kell valami. */
+function monoKiir() {
+  const van = !!State.userId;
+  const blokk = $('monoBlokk'), ki = $('monoKi');
+  if (blokk) blokk.classList.toggle('hide', van);
+  if (!ki) return;
+  ki.textContent = van
+    ? 'Monogram: ' + (State.mono || '—') + ' — a felhasználó törzsadatából, a fájlnevekbe ez kerül.'
+    : 'Nincs kiválasztott felhasználó, ezért a monogramot kézzel kell megadni.';
 }
 
 function userSelectFeltolt() {
@@ -751,11 +731,187 @@ function userSelectFeltolt() {
   sel.value = State.userId || '';
 }
 
+/* ===================== ellenőrzés mód =====================
+   A cél szűk és szándékosan az: a helyszínen készült javítási fotó a MÁR
+   RÖGZÍTETT hibához kapcsolódjon, ne hozzon létre új hibát. Ezért a lista
+   nem térkép, hanem távolság szerint rendezett sor — menet közben az
+   használható, és előbb is kész volt. */
+
+const ELL = { hibak: [], betoltve: 0, valasztott: null };
+const ELL_MAX_M = 1500;      // ennél távolabbit nem kínálunk fel
+const ELL_KOZEL_M = 40;      // ezen belül kiemeljük: nagy esély, hogy ez az
+const ELL_FRISS_MS = 600000; // 10 percen belül nem kérjük újra
+
+async function ellIndit() {
+  State.mod = 'ellenor';
+  napiMent();
+  show('scEll');
+  modsavRajzol();
+  ellRajzol();
+  if (!ELL.hibak.length || Date.now() - ELL.betoltve > ELL_FRISS_MS) await ellBetolt();
+}
+
+async function ellBetolt(kenyszer) {
+  if (!hidKesz()) {
+    $('eAllapot').textContent = 'A Drive-híd nincs beállítva, ezért a nyitott hibák nem kérhetők le.';
+    return;
+  }
+  if (!kenyszer && ELL.hibak.length && Date.now() - ELL.betoltve < ELL_FRISS_MS) return;
+  $('eAllapot').textContent = 'Nyitott hibák betöltése…';
+  try {
+    const j = await hid('nyitottHibak', { szakag: 'A' }, 30000);
+    ELL.hibak = j.hibak || [];
+    ELL.betoltve = Date.now();
+    $('eAllapot').textContent = ELL.hibak.length
+      ? ELL.hibak.length + ' nyitott hiba az A szakágban'
+      : 'Nincs nyitott hiba az A szakágban.';
+  } catch (e) {
+    /* Offline is használható marad azzal, ami már megvan — terepen ez
+       többet ér, mint egy üres lista és egy hibaüzenet. */
+    $('eAllapot').textContent = ELL.hibak.length
+      ? 'A lista nem frissült (' + e.message + '), a korábbi adatok látszanak.'
+      : 'Nem sikerült betölteni: ' + e.message;
+  }
+  ellRajzol();
+}
+
+/* A távolság a koordinátákból, ahol van. Szelvény szerinti becslés ott, ahol
+   a hibának nincs koordinátája — ugyanazon az úton és pályán a szelvények
+   méterben vannak, tehát a különbség jó közelítés. */
+function ellTavolsag(h) {
+  const P = G.Pos;
+  if (h.lat !== null && h.lon !== null && P.lat !== null) {
+    return G.haversine(P.lat, P.lon, h.lat, h.lon);
+  }
+  if (P.ut && h.ut === P.ut && String(h.oldal) === String(P.pk) &&
+      P.szelveny != null && isFinite(h.szelveny)) {
+    return Math.abs(h.szelveny - P.szelveny);
+  }
+  return null;
+}
+
+function ellRajzol() {
+  const P = G.Pos;
+  $('eHely').textContent = (P.ut && P.szelveny != null)
+    ? P.ut + ' ' + G.pkStr(P.pk) + ' ' + G.szelvenyStr(P.szelveny)
+    : '—';
+  const acc = $('eAcc');
+  if (P.acc === null) { acc.textContent = 'GPS keresése…'; acc.className = 'pill warn'; }
+  else if (!P.gpsHasznos) { acc.textContent = '±' + Math.round(P.acc) + ' m — pontatlan'; acc.className = 'pill bad'; }
+  else { acc.textContent = '±' + Math.round(P.acc) + ' m'; acc.className = 'pill ok'; }
+  $('ellCnt').textContent = State.tetelek.length;
+
+  const lista = ELL.hibak
+    .map(h => ({ h, t: ellTavolsag(h) }))
+    .filter(x => x.t === null || x.t <= ELL_MAX_M)
+    .sort((a, b) => (a.t === null ? 1e9 : a.t) - (b.t === null ? 1e9 : b.t))
+    .slice(0, 40);
+
+  const el = $('ellBody');
+  const sig = lista.map(x => x.h.id + ':' + (x.t === null ? 'x' : Math.round(x.t / 5))).join('|');
+  if (el.dataset.sig === sig) return;   // 1 Hz-en újraépítve a koppintás elvesznék
+  el.dataset.sig = sig;
+  el.innerHTML = '';
+  if (!lista.length) return;
+
+  for (const { h, t } of lista) {
+    const b = document.createElement('button');
+    b.className = 'hibaKartya' + (t !== null && t <= ELL_KOZEL_M ? ' kozel' : '');
+    const tav = document.createElement('div');
+    tav.className = 'tav';
+    tav.innerHTML = t === null
+      ? '—<small>ismeretlen</small>'
+      : (t < 1000 ? Math.round(t) + '<small>méter</small>'
+        : (t / 1000).toFixed(1).replace('.', ',') + '<small>km</small>');
+    const mit = document.createElement('div');
+    mit.className = 'mit';
+    const hol = document.createElement('div');
+    hol.className = 'hol';
+    hol.textContent = h.ut + ' ' + G.pkStr(parseInt(h.oldal, 10)) + ' ' +
+      (isFinite(h.szelveny) ? G.szelvenyStr(h.szelveny) : '—');
+    const mi = document.createElement('div');
+    mi.className = 'mi';
+    mi.textContent = (h.leiras || h.tipus || 'hiba') + (h.kezeles ? ' · ' + h.kezeles : '');
+    mit.appendChild(hol); mit.appendChild(mi);
+    const jel = document.createElement('div');
+    jel.className = 'jel ' + (h.prio || '').toLowerCase();
+    jel.textContent = h.prio || '—';
+    b.appendChild(tav); b.appendChild(mit); b.appendChild(jel);
+    b.onclick = () => ellValaszt(h);
+    el.appendChild(b);
+  }
+}
+
+/* A kiválasztott hibához a gyors fotó mód kameráját használjuk, de a felvétel
+   nem új hibát hoz létre: a kész sor a meglévő Hiba_ID-re hivatkozik. */
+async function ellValaszt(h) {
+  ELL.valasztott = h;
+  State.mod = 'ellenor';
+  napiMent();
+  show('scCap');
+  modsavRajzol();
+  if (!State.stream) await startCam();
+  rajzol();
+  toast('Kiválasztva: ' + h.ut + ' ' + G.pkStr(parseInt(h.oldal, 10)) + ' ' +
+    (isFinite(h.szelveny) ? G.szelvenyStr(h.szelveny) : '') +
+    ' — a fotó ehhez a hibához kerül', 5000);
+}
+
+/* ===================== részletek a felvételhez =====================
+   Nem kötelező út: aki nem nyitja ki, annak a folyamat változatlan. A három
+   méret és a megjegyzés a CSV `megjegyzes` oszlopába kerül, onnan pedig a
+   Hibak tábla Megjegyzes mezőjébe. Ez ideiglenes megoldás: a végleges helye
+   a burkolatmegfigyelés-részletek tábla, ha az bekötésre kerül. */
+
+function reszletNyitZar() {
+  const b = $('reszletBlokk'), g = $('reszletNyit');
+  const nyitva = b.classList.toggle('hide') === false;
+  g.classList.toggle('nyitva', nyitva);
+  g.textContent = nyitva ? '− részletek elrejtése' : '+ részletek hozzáadása';
+  if (nyitva) $('rHossz').focus();
+}
+
+function reszletUrit() {
+  for (const id of ['rHossz', 'rSzel', 'rMely', 'rMegj']) { const e = $(id); if (e) e.value = ''; }
+  const b = $('reszletBlokk'), g = $('reszletNyit');
+  if (b) b.classList.add('hide');
+  if (g) { g.classList.remove('nyitva'); g.textContent = '+ részletek hozzáadása'; }
+}
+
+/* A méretek külön számként mennek, nem szövegbe gyúrva: a céljuk a
+   BurkolatMegfigyelesReszletek lap három cm-mezője, és onnan számolható
+   terület. Szövegként később ki kellene bányászni őket. */
+function reszletAdat() {
+  const sz = id => {
+    const v = parseFloat(($(id) && $(id).value) || '');
+    return (isFinite(v) && v > 0) ? Math.round(v) : null;
+  };
+  return {
+    hossz: sz('rHossz'), szel: sz('rSzel'), mely: sz('rMely'),
+    megjegyzes: (($('rMegj') && $('rMegj').value) || '').trim(),
+  };
+}
+
+/** Csak a visszajelzéshez — a táblába a számok mennek, nem ez a szöveg. */
+function reszletSzoveg(r) {
+  const reszek = [];
+  if (r.hossz !== null || r.szel !== null) {
+    reszek.push((r.hossz !== null ? r.hossz : '?') + '×' + (r.szel !== null ? r.szel : '?') + ' cm');
+  }
+  if (r.mely !== null) reszek.push(r.mely + ' cm mély');
+  if (r.megjegyzes) reszek.push(r.megjegyzes);
+  return reszek.join(', ');
+}
+
 /* ===================== képnéző ===================== */
 
 let nezoUrl = null;
 function kepNezo(t) {
   if (nezoUrl) URL.revokeObjectURL(nezoUrl);
+  if (!t.blob) {
+    toast('Ez a kép már a helyén van a Drive-on, a telefonról felszabadult', 4000);
+    return;
+  }
   nezoUrl = URL.createObjectURL(t.blob);
   $('viewerImg').src = nezoUrl;
   $('viewerCap').textContent = (t.ut || '?') + ' ' + G.pkStr(t.oldalkod) + ' · ' +
@@ -782,7 +938,8 @@ function rajzolLista() {
     const d = document.createElement('div');
     d.className = 'item';
     const img = document.createElement('img');
-    img.src = URL.createObjectURL(t.blob);
+    if (t.blob) img.src = URL.createObjectURL(t.blob);
+    else { img.removeAttribute('src'); img.alt = 'a kép már a Drive-on van'; }
     img.onload = () => setTimeout(() => URL.revokeObjectURL(img.src), 1000);
     img.onclick = () => kepNezo(t);
 
@@ -797,6 +954,7 @@ function rajzolLista() {
       '<div class="r3">' +
         '<span class="pill">±' + (t.pontossag_m == null ? '?' : Math.round(t.pontossag_m)) + ' m</span>' +
         (t.pk_biztos ? '' : '<span class="pill warn">pálya ellenőrzendő</span>') +
+        (t.allapot ? '<span class="pill ok">' + (ALLAPOT_NEV[t.allapot] || t.allapot) + '</span>' : '') +
         (hidKesz() ? (t.feltoltve ? '<span class="pill ok">Drive ✓</span>'
                                   : '<span class="pill warn">feltöltésre vár</span>') : '') +
       '</div>';
@@ -873,6 +1031,7 @@ async function osszesLetolt() {
   if (!State.tetelek.length) { toast('Nincs kép'); return; }
   toast('Letöltés indul… ' + State.tetelek.length + ' kép', 3000);
   for (const t of State.tetelek) {
+    if (!t.blob) { toast('Ez a kép már a helyén van a Drive-on', 3500); return; }
     letolt(t.blob, t.fajlnev);
     await new Promise(r => setTimeout(r, 450));
   }
@@ -904,12 +1063,120 @@ function tipusAllit(t) {
   rajzol();
 }
 
+/* A három mód egy helyen leírva: a sáv, a váltás és a swipe is ebből dolgozik,
+   így nem lehet három helyen háromféle igazság. A sorrend a sáv sorrendje. */
+/* A piktogramok SVG-k, mert a sáv váltáskor átméretezi őket, és a betűalapú
+   jelek ilyenkor elmosódnak. Mindhárom ugyanabban a 24-es rácsban van. */
+const PIKT = {
+  longer:
+    '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="currentColor" stroke-width="1.6"/>' +
+    '<path d="M6 17 L10.5 7 h3 L18 17 h-2.4l-.9-2.2H9.3L8.4 17z" fill="currentColor"/>' +
+    '</svg>',
+  gyors:
+    '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<path d="M3 8.5a2 2 0 0 1 2-2h2.2l1.2-2h7.2l1.2 2H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"' +
+    ' stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>' +
+    '<circle cx="12" cy="13" r="3.6" stroke="currentColor" stroke-width="1.6"/>' +
+    '</svg>',
+  ellenor:
+    '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<path d="M2.5 9.5 L5.5 12.5 L11 7" stroke="#4caf50" stroke-width="2.2" ' +
+    'stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M14.5 8 L21 14.5 M21 8 L14.5 14.5" stroke="#ef5350" stroke-width="2.2" ' +
+    'stroke-linecap="round"/>' +
+    '</svg>',
+};
+
+/* A sáv sorrendje FIX, nem forog: balra gyors fotó, középen longer, jobbra
+   ellenőrzés. Csak a kiemelés mozog, a gombok helye nem — így a mozdulat
+   megtanulható, és nem kell ránézni, hová nyúlunk. */
+const MODOK = [
+  { id: 'gyors', nev: 'gyors fotó mód', keszen: true },
+  { id: 'longer', nev: 'longer mód', keszen: true },
+  { id: 'ellenor', nev: 'ellenőrzés mód', keszen: true },
+];
+
+/* A látható képernyő dönt, nem a tárolt érték. Eddig a tárolt State.mod
+   döntött, és ha a kettő eltért — mert a kilépés nem zárta be az appot, vagy
+   a kamera nem indult el —, a sáv a gyors fotót jelölte aktívnak a longer
+   képernyőn, és az aktív gombra koppintás nem tett semmit. */
+function modAktualis() {
+  const ell = $('scEll');
+  if (ell && ell.classList.contains('on')) return 'ellenor';
+  const cap = $('scCap');
+  if (cap && cap.classList.contains('on')) return State.mod === 'ellenor' ? 'ellenor' : 'gyors';
+  const st = $('scStart');
+  if (st && st.classList.contains('on')) return 'longer';
+  // lista vagy beállítások: ott nem látszik a sáv, a tárolt mód dönt
+  return State.mod === 'gyors' ? 'gyors' : (State.mod === 'ellenor' ? 'ellenor' : 'longer');
+}
+
+/* A sáv középre teszi az aktuális módot, kétoldalt a másik kettőt — a
+   sorrendet megtartva, hogy a gombok ne ugráljanak váltáskor. */
+function modsavRajzol() {
+  const most = modAktualis();
+  for (const hova of ['modsavStart', 'modsavCap', 'modsavEll']) {
+    const el = $(hova);
+    if (!el) continue;
+    const sig = most;
+    if (el.dataset.sig === sig) continue;
+    el.dataset.sig = sig;
+    el.innerHTML = '';
+    for (const m of MODOK) {
+      const b = document.createElement('button');
+      b.innerHTML = '<span class="pikt">' + PIKT[m.id] + '</span>' +
+        '<span class="nev">' + m.nev + '</span>';
+      if (m.id === most) b.className = 'aktiv';
+      if (!m.keszen) b.disabled = true;
+      b.onclick = () => modValt(m.id);
+      el.appendChild(b);
+    }
+  }
+}
+
+function modValt(id) {
+  const m = MODOK.find(x => x.id === id);
+  if (!m || !m.keszen) { toast('Az ellenőrzés mód még nem készült el', 2500); return; }
+  /* Nincs "már ott vagyunk" kilépés: a váltás ismételhető, és ha az állapot
+     valamiért mégis elcsúszott, az első koppintás helyre is teszi. */
+  if (id === 'longer') { State.mod = null; napiMent(); show('scStart'); rajzol(); modsavRajzol(); return; }
+  if (id === 'ellenor') { ellIndit(); return; }
+  modIndit(id);
+}
+
+/* Béta: vízszintes húzás is vált módot. A küszöb nagy, a függőleges mozgás
+   kizáró, és a gombokon induló húzást nem vesszük figyelembe — enélkül a
+   zárgomb és a listák használata válna bizonytalanná. */
+const SWIPE_MIN_X = 80, SWIPE_MAX_Y = 60;
+function swipeKotes(id) {
+  const el = $(id);
+  if (!el) return;
+  let x0 = null, y0 = null;
+  el.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1 || e.target.closest('button,select,input,#prio,#viewer')) {
+      x0 = null; return;
+    }
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+  }, { passive: true });
+  el.addEventListener('touchend', e => {
+    if (x0 === null || !e.changedTouches.length) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    x0 = null;
+    if (Math.abs(dx) < SWIPE_MIN_X || Math.abs(dy) > SWIPE_MAX_Y) return;
+    const i = MODOK.findIndex(m => m.id === modAktualis());
+    const cel = MODOK[(i + (dx < 0 ? 1 : MODOK.length - 1)) % MODOK.length];
+    modValt(cel.id);
+  }, { passive: true });
+}
+
 function modIndit(mod) {
   State.mod = mod;
   napiMent();
   show('scCap');
   if (!State.stream) startCam();
   rajzol();
+  modsavRajzol();
 }
 
 /* ===================== kötések ===================== */
@@ -929,10 +1196,9 @@ function kotesek() {
   for (const b of document.querySelectorAll('#tipusValaszto button')) {
     b.onclick = () => tipusAllit(b.dataset.tipus);
   }
-  $('modGyors').onclick = () => modIndit('gyors');
-  $('startLista').onclick = () => { rajzolLista(); show('scList'); };
-  $('startSet').onclick = () => show('scSet');
-  $('startKilep').onclick = () => kilepes(null);
+  kot('hLista', () => { rajzolLista(); show('scList'); });
+  kot('hSet', () => show('scSet'));
+  kot('hKilep', () => kilepes($('hKilep')));
 
   // felvétel
   $('shutter').onclick = () => {
@@ -943,11 +1209,9 @@ function kotesek() {
   $('sPkSrc').onclick = pkSrcKoppint;
   $('hPkSrc').onclick = pkSrcKoppint;
   $('cancel').onclick = megse;
-  $('sKilep').onclick = () => kilepes($('sKilep'));
-  /* A nyitóképernyőre visszalépés egyben kilépés a módból: így a következő
-     indítás ott nyit, ahol a munkát hagytuk, nem ugrik vissza a fotózásba. */
-  $('sHome').onclick = () => { State.mod = null; napiMent(); show('scStart'); rajzol(); };
-  $('lencse').onclick = () => nezetValt((State.nezetIdx + 1) % State.nezetek.length);
+  kot('sKilep', () => kilepes($('sKilep')));
+  kot('sLista', () => { rajzolLista(); show('scList'); });
+  kot('sSet', () => show('scSet'));
   for (const b of document.querySelectorAll('.prios button')) b.onclick = () => ment(b.dataset.prio);
   for (const b of document.querySelectorAll('#tipusGombok button')) {
     b.onclick = () => {
@@ -962,11 +1226,14 @@ function kotesek() {
       jeloltAllit(document.querySelectorAll('#lanes button'), State.lane, 'lane');
     };
   }
-  $('toList').onclick = () => { rajzolLista(); show('scList'); };
-  $('toSet').onclick = () => show('scSet');
 
   // lista és szerkesztés
-  $('listBack').onclick = () => show(State.mod ? 'scCap' : 'scStart');
+  kot('eLista', () => { rajzolLista(); show('scList'); });
+  kot('eSet', () => show('scSet'));
+  kot('eKilep', () => kilepes($('eKilep')));
+  kot('eUjra', () => ellBetolt(true));
+  kot('reszletNyit', reszletNyitZar);
+  kot('listBack', () => show(State.mod ? 'scCap' : 'scStart'));
   $('exportCsv').onclick = csvExport;
   $('editMegse').onclick = () => { State.szerkesztett = null; show('scList'); };
   $('editMent').onclick = szerkesztMent;
@@ -979,11 +1246,12 @@ function kotesek() {
   });
 
   // beállítások
-  $('setBack').onclick = () => show(State.mod ? 'scCap' : 'scStart');
+  kot('setBack', () => show(State.mod ? 'scCap' : 'scStart'));
   $('fMono').value = State.mono;
   $('fMono').oninput = e => {
     State.mono = (e.target.value || 'MM').toUpperCase().trim();
     localStorage.setItem('mono', State.mono);
+    monoKiir();
   };
   $('fUser').onchange = e => {
     const u = State.userek.find(x => x.id === e.target.value);
@@ -991,6 +1259,7 @@ function kotesek() {
     else {
       State.userId = ''; State.userNev = '';
       localStorage.removeItem('userId'); localStorage.removeItem('userNev');
+      monoKiir();
     }
   };
   $('btnUserFrissit').onclick = () => userekFrissit(false);
@@ -1074,20 +1343,15 @@ function kotesek() {
       else { await navigator.clipboard.writeText(szoveg); toast('Link a vágólapon', 3000); }
     } catch (e) { /* megszakította a megosztást */ }
   };
-  const selL = $('fLencse');
-  if (selL) selL.onchange = e => nezetValt(parseInt(e.target.value, 10));
-  $('btnLencse').onclick = async () => {
-    const voltKep = !!State.stream;
-    stopCam();
-    toast('Látószögek felmérése…', 8000);
-    await lencsekFelder(true);
-    const wide = State.nezetek.filter(n => n.zoom).length;
-    toast(wide
-      ? State.nezetek.length + ' nézet, ebből ' + wide + ' nagylátószögű'
-      : State.nezetek.length + ' hátsó kamera — nagy látószöget a telefon nem kínál fel', 6000);
-    if (voltKep) await startCam(true);
-    camLista();
+  $('btnCam').onclick = async () => {
+    const ok = await startCam();
+    toast(ok ? 'Kamera újraindítva' : 'Nem sikerült');
+    if (ok && State.mod) show('scCap');
   };
+  $('btnDlAll').onclick = osszesLetolt;
+  kot('btnAllapot', () => allapotFrissit(true));
+  /* Ennek a kötése egy korábbi kódkivágásnál elveszett: a gomb ott volt a
+     felületen, de nem csinált semmit. Azóta a holt gombokat teszt keresi. */
   kot('btnFriss', async () => {
     if (!confirm('Teljes frissítés: a gyorsítótár törlődik, és az app újraindul.\n' +
       'A rögzített tételek és a beállítások megmaradnak.')) return;
@@ -1099,12 +1363,6 @@ function kotesek() {
     } catch (e) { /* ha nincs mit törölni, az sem baj */ }
     location.reload();
   });
-  $('btnCam').onclick = async () => {
-    const ok = await startCam();
-    toast(ok ? 'Kamera újraindítva' : 'Nem sikerült');
-    if (ok && State.mod) show('scCap');
-  };
-  $('btnDlAll').onclick = osszesLetolt;
   $('btnCsv2').onclick = csvExport;
   $('btnWipe').onclick = async () => {
     if (!confirm('Törlöd a lista összes tételét az appból?\n' +
@@ -1205,6 +1463,9 @@ function elsoInditas() {
 
 async function init() {
   kotesek();
+  modsavRajzol();
+  swipeKotes('scStart');
+  swipeKotes('scCap');
   const vcimke = $('verzio'); if (vcimke) vcimke.textContent = VERZIO;
   if (kotesHibak.length) {
     toast('Hiányzó felületi elem: ' + kotesHibak.join(', ') +
@@ -1228,12 +1489,14 @@ async function init() {
   startGps();
 
   // ha ma már dolgozott vele, ugyanabban a módban indulunk
-  if (volt && State.mod === 'gyors') { show('scCap'); await startCam(); }
-  else { show('scStart'); }
+  if (volt && State.mod === 'ellenor') { ellIndit(); }
+  else if (volt && State.mod === 'gyors') { show('scCap'); await startCam(); }
+  else { State.mod = null; napiMent(); show('scStart'); }   // a tárolt érték is kövesse a képernyőt
 
-  lencsekFelder(!State.stream);   // ha nem fut élő kép, mindjárt fel is mérjük
+  lencsekFelder();
   diagFrissit();
   if (hidKesz()) userekFrissit(true).then(() => userSelectFeltolt());
+  if (hidKesz()) allapotFrissit(false);
   sorFeldolgoz(false);
 
   try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) { /* nem kritikus */ }

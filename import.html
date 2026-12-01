@@ -3,7 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Terepi anyag → TolnAPP</title>
+<title>TolnAPP importáló</title>
+<!-- Telepíthető alkalmazásként: saját ablak, saját ikon a Start menüben, és
+     mivel ugyanaz az origó, a híd címe és jelszava megmarad — egyszer kell
+     beírni. A lapfülön is megtalálható lesz a sok nyitott lap között. -->
+<link rel="manifest" href="import.webmanifest">
+<link rel="icon" href="import-icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#111317">
 <style>
   :root{--bg:#111317;--panel:#1b1f26;--line:#2b313b;--txt:#eef1f5;--dim:#9aa4b2;
         --ok:#3fb950;--warn:#d99a2b;--bad:#e5534b;--acc:#4c8dff}
@@ -29,6 +35,7 @@
   .btn:disabled{opacity:.4;cursor:default}
   .pill{display:inline-block;padding:2px 9px;border-radius:999px;border:1px solid var(--line);font-size:11.5px}
   .pill.ok{color:var(--ok);border-color:#1e4620}
+  .pill.bad{color:var(--bad);border-color:#5c2520}
   .pill.warn{color:var(--warn);border-color:#4a3a14}
   .hide{display:none!important}
 
@@ -60,60 +67,114 @@
   table{width:100%;border-collapse:collapse;font-size:12.5px}
   td,th{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left}
   th{color:var(--dim);font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.7px}
+  .kFej{display:flex;align-items:center;gap:12px}
+  .kFej h3{margin:0;flex:1 1 auto}
+  details summary{cursor:pointer;color:var(--dim);font-size:13.5px;
+    padding:4px 0;user-select:none}
+  details[open] summary{color:var(--txt)}
+  .csop{display:flex;align-items:center;gap:14px;padding:12px;margin-top:8px;
+    border:1px solid var(--line);border-radius:11px;background:#0e1116}
+  .csop .ki{flex:1 1 auto;min-width:0}
+  .csop .ki b{font-size:15px}
+  .csop .ki div{font-size:12.5px;color:var(--dim)}
+  .csop .db{flex:0 0 auto;font-size:19px;font-weight:650;font-variant-numeric:tabular-nums}
+  .csop .db small{display:block;font-size:11px;font-weight:400;color:var(--dim);text-align:right}
+  .kLista{margin-top:8px;font-size:13px}
+  .kLista div{padding:6px 0;border-bottom:1px solid var(--line);
+    display:flex;gap:10px;align-items:baseline}
+  .kLista code{flex:0 0 80px}
+  .kLista .jo{color:var(--ok)}
+  .kLista .baj{color:var(--warn)}
 </style>
 </head>
 <body>
 <div class="wrap">
 
-<h1>Terepi anyag → TolnAPP</h1>
-<div class="sub">A terepi appból kapott CSV-ből és fotókból beilleszthető <code>Hibak</code> és <code>Fotok</code> sorokat,
-valamint a Drive-ba másolható, átnevezett képeket készít. Semmit nem küld sehová — minden a böngésződben fut.</div>
+<h1>TolnAPP importáló</h1>
+<div class="sub">A terepi appból kapott CSV-ből és fotókból beilleszthető táblázatsorokat,
+valamint a Drive-ba másolható, átnevezett képeket készít. A képek és az adatok
+a böngésződben dolgozódnak fel; a Drive felé csak a híd kommunikál.</div>
 
-<!-- ===================== 1. BETÖLTÉS ===================== -->
-<div class="card" id="cLoad">
-  <div class="row">
-    <div class="f">
-      <label>Drive-híd címe (Apps Script /exec)</label>
-      <input id="iUrl" placeholder="https://script.google.com/macros/s/.../exec">
+<div id="cLoad">
+  <!-- Automatikus betöltés. A cím és a jelszó jó esetben egyszer kell, utána
+       csak az állapotjelző látszik, nem két tele beviteli mező. -->
+  <div class="card">
+    <div class="kFej">
+      <h3>Betöltés a Drive-ról</h3>
+      <span class="pill" id="hidAllapot">—</span>
     </div>
-    <div class="f">
-      <label>Drive-híd jelszó</label>
-      <input id="iTok" placeholder="a scriptben beállított TOKEN">
-    </div>
-    <div class="f" style="flex:0 0 auto">
+    <div class="row" style="margin-top:10px">
       <button class="btn pri" id="bDrive">Betöltés Drive-ból</button>
+      <button class="btn" id="bPing">Kapcsolat tesztelése</button>
+    </div>
+    <details id="hidReszlet" style="margin-top:12px">
+      <summary>Híd beállítása</summary>
+      <div class="row" style="margin-top:10px">
+        <div class="f">
+          <label>Drive-híd címe (Apps Script /exec)</label>
+          <input id="iUrl" placeholder="https://script.google.com/macros/s/.../exec">
+        </div>
+        <div class="f">
+          <label>Drive-híd jelszó</label>
+          <input id="iTok" placeholder="a scriptben beállított TOKEN">
+        </div>
+      </div>
+      <p class="note">Ezt a két adatot a telefonos app Beállítások → Drive →
+        <b>Megosztás kollégával</b> gombja is kiadja beállítókód formában.</p>
+    </details>
+  </div>
+
+  <!-- Kézi út: ha a híd nem megy, vagy a fotók máshogy készültek. -->
+  <div class="card">
+    <div class="kFej">
+      <h3>Betöltés fájlokból</h3>
+      <span class="pill" id="keziAllapot">—</span>
+    </div>
+    <p class="note">Akkor kell, ha a híd nem elérhető, vagy a fotók nem a terepi appból jöttek.</p>
+    <div class="row" style="margin-top:10px">
+      <div class="f">
+        <label>Terepi CSV</label>
+        <input type="file" id="fCsv" accept=".csv,text/csv">
+      </div>
+      <div class="f">
+        <label>Fotók (mind kijelölve)</label>
+        <input type="file" id="fJpg" accept="image/jpeg" multiple>
+      </div>
     </div>
   </div>
-  <p class="note" style="margin:12px 0 4px">Vagy kézzel, ha a Drive-híd nincs beállítva:</p>
-  <div class="row">
-    <div class="f">
-      <label>Terepi CSV</label>
-      <input type="file" id="fCsv" accept=".csv,text/csv">
-    </div>
-    <div class="f">
-      <label>Fotók (mind kijelölve)</label>
-      <input type="file" id="fJpg" accept="image/jpeg" multiple>
-    </div>
+
+  <div class="card">
+    <details id="torzsReszlet">
+      <summary>Rögzítők és duplumszűrés</summary>
+      <div class="row" style="margin-top:12px">
+        <div class="f">
+          <label>Rögzítők — monogram = Felhasznalo_ID, vesszővel elválasztva</label>
+          <input id="fUser" placeholder="MM=3367d092, XY=a1b2c3d4">
+        </div>
+        <div class="f">
+          <label>Alapértelmezett monogram</label>
+          <input id="fMono" placeholder="MM">
+        </div>
+        <div class="f">
+          <label>Meglévő Hibak export (nem kötelező)</label>
+          <input type="file" id="fHibak" accept=".csv,text/csv">
+        </div>
+      </div>
+      <p class="note">A Drive-ról betöltve a rögzítők automatikusan jönnek a
+        törzsadatból, ezt csak kézi betöltésnél kell kitölteni.</p>
+    </details>
   </div>
-  <div class="row" style="margin-top:14px">
-    <div class="f">
-      <label>Rögzítők — monogram = Felhasznalo_ID, vesszővel elválasztva</label>
-      <input id="fUser" placeholder="MM=3367d092, XY=a1b2c3d4">
-    </div>
-    <div class="f">
-      <label>Alapértelmezett monogram</label>
-      <input id="fMono" placeholder="MM">
-    </div>
-    <div class="f">
-      <label>Meglévő Hibak export (nem kötelező, a duplumszűréshez)</label>
-      <input type="file" id="fHibak" accept=".csv,text/csv">
-    </div>
-  </div>
-  <div id="loadInfo" class="note" style="margin-top:14px;padding:11px 13px;border-radius:10px;
+
+  <div id="loadInfo" class="note" style="padding:11px 13px;border-radius:10px;
        border:1px solid var(--line);background:#0e1116"></div>
-  <div class="row" style="margin-top:14px">
-    <button class="btn pri" id="bStart" disabled>Átnézés indítása</button>
-    <button class="btn" id="bPing">Kapcsolat tesztelése</button>
+
+  <!-- Amit találtunk: felhasználó és nap szerint, külön indítható. -->
+  <div class="card hide" id="cCsop">
+    <h3>Ezeket találtam</h3>
+    <div id="csopLista"></div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn pri" id="bStart" disabled>Mind egyszerre</button>
+    </div>
   </div>
 </div>
 
@@ -158,6 +219,7 @@ valamint a Drive-ba másolható, átnevezett képeket készít. Semmit nem küld
       <div class="acts">
         <button class="btn ok" id="bNew">Új hiba <kbd>Enter</kbd></button>
         <button class="btn bad" id="bSkip">Elvetés <kbd>D</kbd></button>
+        <button class="btn bad" id="bTorol">Végleges törlés <kbd>T</kbd></button>
         <button class="btn" id="bBack">‹ Előző</button>
       </div>
       <div class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> prioritás · <kbd>Enter</kbd> új hiba és tovább ·
@@ -174,6 +236,7 @@ valamint a Drive-ba másolható, átnevezett képeket készít. Semmit nem küld
     <p class="step" data-n="1"><b>Képek áthelyezése</b> a TolnAPP képmappájába, végleges néven:
       <code id="outFolder2"></code>. Ezt a Drive-híd végzi, nem kell letöltened semmit.</p>
     <button class="btn pri" id="bMove">Áthelyezés most (<span id="mvCnt">0</span> kép)</button>
+    <button class="btn bad hide" id="bTorles">Végleges törlés (<span id="torlesCnt">0</span> kép)</button>
     <p class="note" id="mvStat" style="margin-top:10px"></p>
   </div>
 
@@ -215,6 +278,21 @@ valamint a Drive-ba másolható, átnevezett képeket készít. Semmit nem küld
     </div>
   </div>
 
+  <!-- Készre jelentés: ez az egyetlen pont, ahol LÉTEZŐ sort módosítunk,
+       ezért előbb megmutatjuk, mit tenne, és csak jóváhagyás után ír. -->
+  <div class="card hide" id="cKeszre" style="margin-top:18px">
+    <h3>Készre jelentés — <span id="kCnt">0</span> hiba</h3>
+    <p class="note">Ezek a fotók az ellenőrzés módban, meglévő hibákhoz készültek.
+      A hiba sorát vágólappal nem lehet módosítani, ezért ezt a hídon keresztül
+      írjuk. Előbb megmutatja, mit módosítana, és csak utána ír.</p>
+    <div id="kLista" class="kLista"></div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn" id="bKeszProba">Mit módosítana? — megtekintés</button>
+      <button class="btn primary" id="bKeszIr" disabled>Készre jelentés írása</button>
+    </div>
+    <p class="note" id="kAllapot"></p>
+  </div>
+
   <p class="note" style="margin-top:18px">A beillesztés után a TolnAPP-ban a képeknek azonnal látszódniuk kell.
     Ha nem jelennek meg, a <code>Fajl</code> útvonal és a tényleges mappanév nem egyezik — ellenőrizd az 1. lépést.</p>
 
@@ -230,5 +308,15 @@ valamint a Drive-ba másolható, átnevezett képeket készít. Semmit nem küld
 <script src="data.js"></script>
 <script src="app.js"></script>
 <script src="import.js"></script>
+<script>
+/* A telepíthetőséghez a Chrome olyan service workert kér, ami ezt a lapot is
+   kezeli. A terepi app sw.js-e ugyanebben a hatókörben van, és az importáló
+   fájljait szándékosan kihagyja a gyorsítótárból — tehát nem fenyeget azzal,
+   hogy itt egy régi verzió ragad be, viszont a telepítés engedélyezett lesz.
+   Ha nincs regisztrálva, a Chrome menüjéből akkor is telepíthető a lap. */
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => { /* telepítés nélkül is működik */ });
+}
+</script>
 </body>
 </html>

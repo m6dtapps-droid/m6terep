@@ -1,0 +1,13 @@
+{
+  "name": "TolnAPP importáló",
+  "short_name": "TolnAPP import",
+  "description": "Terepi fotók és CSV feldolgozása a TolnAPP tábláihoz.",
+  "start_url": "import.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#111317",
+  "theme_color": "#111317",
+  "icons": [
+    { "src": "import-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

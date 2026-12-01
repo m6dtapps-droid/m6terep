@@ -1,6 +1,6 @@
 /* A verzió a beállítások alján és a fejlécben is látszik. Ha kérdés, hogy
    frissült-e a telefon, ezt kell megnézni — ne a viselkedésből következtessünk. */
-const VERZIO = 'v17 béta';
+const VERZIO = 'v18 béta';
 
 /* M6 Terepi rögzítő — felület, kamera, tárolás, Drive-feltöltés.
    Saját hatókörben fut: az index.html az app.js-t is betölti, és a közös
@@ -608,6 +608,49 @@ async function sorFeldolgoz(kezi) {
     upStatus();
     if (kezi) toast(ok + ' feltöltve' + (rossz ? ', ' + rossz + ' sikertelen' : ''), 2600);
   }
+  if (ok) allapotFrissit(false);   // hátha a korábbiakkal közben történt valami
+}
+
+/* Visszacsatolás az asztali oldalról. Eddig egyirányú volt a dolog: a telefon
+   feltöltött, és utána semmit nem tudott arról, mi lett a képpel. Ezért a
+   tétellista és a telefon tárolója a nap végén is tele maradt, kézzel kellett
+   takarítani — és közben nem volt látszó különbség a feldolgozott és a még
+   várakozó tétel között.
+
+   Innentől a telefon megkérdezi a naplót. Amiről kiderül, hogy készen van
+   vagy elvetettük, annak a KÉPÉT eldobja (az foglalja a helyet), a sort
+   viszont megtartja a napi listában, jelöléssel — hogy a bejárás végén
+   látszódjon, mi történt, és ne tűnjön el a munka nyomtalanul. */
+const ALLAPOT_NEV = { kesz: 'feldolgozva', elvetve: 'elvetve', torolve: 'törölve' };
+
+async function allapotFrissit(kezi) {
+  if (!hidKesz()) { if (kezi) toast('A Drive-híd nincs beállítva'); return; }
+  const varok = State.tetelek.filter(t => t.feltoltve && !t.allapot);
+  if (!varok.length) { if (kezi) toast('Nincs mit frissíteni'); return; }
+  try {
+    const j = await hid('allapotok', { uuidk: varok.map(t => t.uuid) }, 30000);
+    const all = j.allapotok || {};
+    let takaritva = 0;
+    for (const t of varok) {
+      const a = all[t.uuid];
+      if (!a || a === 'uj') continue;
+      t.allapot = a;
+      if (t.blob && (a === 'kesz' || a === 'elvetve' || a === 'torolve')) {
+        t.blob = null;          // a kép helye felszabadul, a sor megmarad
+        takaritva++;
+      }
+      await dbPut(t);
+    }
+    szamlalok();
+    if (kezi || takaritva) {
+      toast(takaritva
+        ? takaritva + ' kép helye felszabadult — az asztali oldalon feldolgozva'
+        : 'Nincs új állapot', 3000);
+    }
+    if ($('scList').classList.contains('on')) rajzolLista();
+  } catch (e) {
+    if (kezi) toast('Állapotok nem frissültek: ' + e.message, 4000);
+  }
 }
 
 /** Már feltöltött tétel módosításának visszaszinkronizálása. */
@@ -865,6 +908,10 @@ function reszletSzoveg(r) {
 let nezoUrl = null;
 function kepNezo(t) {
   if (nezoUrl) URL.revokeObjectURL(nezoUrl);
+  if (!t.blob) {
+    toast('Ez a kép már a helyén van a Drive-on, a telefonról felszabadult', 4000);
+    return;
+  }
   nezoUrl = URL.createObjectURL(t.blob);
   $('viewerImg').src = nezoUrl;
   $('viewerCap').textContent = (t.ut || '?') + ' ' + G.pkStr(t.oldalkod) + ' · ' +
@@ -891,7 +938,8 @@ function rajzolLista() {
     const d = document.createElement('div');
     d.className = 'item';
     const img = document.createElement('img');
-    img.src = URL.createObjectURL(t.blob);
+    if (t.blob) img.src = URL.createObjectURL(t.blob);
+    else { img.removeAttribute('src'); img.alt = 'a kép már a Drive-on van'; }
     img.onload = () => setTimeout(() => URL.revokeObjectURL(img.src), 1000);
     img.onclick = () => kepNezo(t);
 
@@ -906,6 +954,7 @@ function rajzolLista() {
       '<div class="r3">' +
         '<span class="pill">±' + (t.pontossag_m == null ? '?' : Math.round(t.pontossag_m)) + ' m</span>' +
         (t.pk_biztos ? '' : '<span class="pill warn">pálya ellenőrzendő</span>') +
+        (t.allapot ? '<span class="pill ok">' + (ALLAPOT_NEV[t.allapot] || t.allapot) + '</span>' : '') +
         (hidKesz() ? (t.feltoltve ? '<span class="pill ok">Drive ✓</span>'
                                   : '<span class="pill warn">feltöltésre vár</span>') : '') +
       '</div>';
@@ -982,6 +1031,7 @@ async function osszesLetolt() {
   if (!State.tetelek.length) { toast('Nincs kép'); return; }
   toast('Letöltés indul… ' + State.tetelek.length + ' kép', 3000);
   for (const t of State.tetelek) {
+    if (!t.blob) { toast('Ez a kép már a helyén van a Drive-on', 3500); return; }
     letolt(t.blob, t.fajlnev);
     await new Promise(r => setTimeout(r, 450));
   }
@@ -1299,6 +1349,20 @@ function kotesek() {
     if (ok && State.mod) show('scCap');
   };
   $('btnDlAll').onclick = osszesLetolt;
+  kot('btnAllapot', () => allapotFrissit(true));
+  /* Ennek a kötése egy korábbi kódkivágásnál elveszett: a gomb ott volt a
+     felületen, de nem csinált semmit. Azóta a holt gombokat teszt keresi. */
+  kot('btnFriss', async () => {
+    if (!confirm('Teljes frissítés: a gyorsítótár törlődik, és az app újraindul.\n' +
+      'A rögzített tételek és a beállítások megmaradnak.')) return;
+    try {
+      if ('serviceWorker' in navigator) {
+        for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+      }
+      for (const k of await caches.keys()) await caches.delete(k);
+    } catch (e) { /* ha nincs mit törölni, az sem baj */ }
+    location.reload();
+  });
   $('btnCsv2').onclick = csvExport;
   $('btnWipe').onclick = async () => {
     if (!confirm('Törlöd a lista összes tételét az appból?\n' +
@@ -1432,6 +1496,7 @@ async function init() {
   lencsekFelder();
   diagFrissit();
   if (hidKesz()) userekFrissit(true).then(() => userSelectFeltolt());
+  if (hidKesz()) allapotFrissit(false);
   sorFeldolgoz(false);
 
   try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) { /* nem kritikus */ }

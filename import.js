@@ -30,6 +30,12 @@ const MEGF_COLS = ['Megfigyeles_ID', 'Hiba_ID', 'DatumIdo', 'Felmero_ID', 'Bejar
 const RESZL_COLS = ['Megfigyeles_ID', 'KatyuHossz_cm', 'KatyuSzelesseg_cm',
   'KatyuMelyseg_cm', 'KatyuTerulet_m2', 'Megjegyzes'];
 
+/* A készre jelentés állapota és fotótípusa a projekt döntésnaplójából
+   (2026-11-20): meglévő oszlopokon működik, séma- és oszlopmódosítás nélkül.
+   Ha a Statuszok táblában más érték az érvényes, itt kell átírni. */
+const KESZ_STATUSZ = 'KESZREJELENTVE';
+const KESZ_FOTOTIPUS = 'KESZREJELENTES';
+
 const LANE_ELEM = { ELOZO_SAV: 'A-1', HALADO_SAV: 'A-2', LEALLO_SAV: 'A-3' };
 const PRIO_KEZ = { ALACSONY: 'MONITORING', KOZEPES: '', MAGAS: 'JAVITANDO' };
 const KOZEL_M = 60;      // ennyin belül ajánlunk meglévő hibát
@@ -37,7 +43,8 @@ const TIPUS_GEOM = { BUR_KATYU: 'PONT', BUR_SULLYEDES: 'VONAL', BUR_EGYENETLENSE
 const TIPUS_NEV = { BUR_KATYU: 'Kátyú', BUR_SULLYEDES: 'Süllyedés', BUR_EGYENETLENSEG: 'Egyenetlen szakasz' };
 
 const S = {
-  items: [], i: 0, photos: new Map(), existing: [], driveMod: false,
+  items: [], mind: [], i: 0, photos: new Map(), existing: [], driveMod: false,
+  csoport: null,
   user: localStorage.getItem('impUser') || '',
   mono: localStorage.getItem('impMono') || 'MM',
 };
@@ -127,9 +134,80 @@ function userId(it) {
   return ertekek.length === 1 ? ertekek[0] : '';
 }
 
+/* Egy napon több feltöltő is lehet, és egy betöltésben több nap is. Külön
+   átnézve mindegyik saját mappát és saját beillesztendő blokkot kap, ami
+   áttekinthetőbb — de a nap végi egyben kezelés is megmarad, mert még nem
+   tudjuk, melyik válik be a gyakorlatban. */
+function csoportKulcs(it) {
+  return (userId(it) || it.mono || '?') + '|' + fmtDate(new Date(it.ido));
+}
+
+function csoportok(lista) {
+  const map = new Map();
+  for (const it of lista) {
+    const k = csoportKulcs(it);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(it);
+  }
+  return [...map.entries()]
+    .map(([k, tetelek]) => ({
+      kulcs: k,
+      mono: tetelek[0].mono || '?',
+      userId: userId(tetelek[0]) || '',
+      nap: fmtDate(new Date(tetelek[0].ido)),
+      tetelek,
+    }))
+    .sort((a, b) => (a.nap === b.nap ? a.mono.localeCompare(b.mono, 'hu') : a.nap.localeCompare(b.nap)));
+}
+
+function csoportRajzol() {
+  const cs = csoportok(S.mind);
+  const el = $('csopLista');
+  el.innerHTML = '';
+  $('cCsop').classList.toggle('hide', !S.mind.length);
+  for (const c of cs) {
+    const kesz = c.tetelek.filter(t => t.hiba_id).length;
+    const d = document.createElement('div');
+    d.className = 'csop';
+    const db = document.createElement('div');
+    db.className = 'db';
+    db.innerHTML = c.tetelek.length + '<small>tétel</small>';
+    const ki = document.createElement('div');
+    ki.className = 'ki';
+    ki.innerHTML = '<b>' + (c.userId ? c.mono : c.mono + ' — nincs azonosító') + '</b>' +
+      '<div>' + c.nap + (kesz ? ' · ebből ' + kesz + ' készre jelentés' : '') + '</div>';
+    const b = document.createElement('button');
+    b.className = 'btn';
+    b.textContent = 'Átnézés indítása';
+    b.onclick = () => atnezesIndit(c.tetelek, c.kulcs);
+    d.appendChild(db); d.appendChild(ki); d.appendChild(b);
+    el.appendChild(d);
+  }
+  if (cs.length < 2) {
+    /* Egyetlen csoportnál a "mind egyszerre" ugyanaz, mint a kártya gombja. */
+    $('bStart').classList.add('hide');
+  } else {
+    $('bStart').classList.remove('hide');
+    $('bStart').disabled = !S.mind.length;
+  }
+}
+
+/* A továbbiak a kiválasztott halmazon dolgoznak: a teljes lista a S.mind-ban
+   marad, így a visszatérés nem igényel újabb betöltést. */
+function atnezesIndit(tetelek, kulcs) {
+  S.items = tetelek;
+  S.csoport = kulcs || null;
+  S.i = 0;
+  $('cLoad').classList.add('hide');
+  $('cRev').classList.remove('hide');
+  mutat();
+}
+
 function tryEnable() {
   /* Az átnézés csak a tételeken múlik. A rögzítő-azonosítók hiánya nem blokkol,
      csak a végén figyelmeztet — különben úgy tűnik, hogy a betöltés nem sikerült. */
+  S.mind = S.items;
+  csoportRajzol();
   $('bStart').disabled = S.items.length === 0;
   const nincsUser = S.items.some(it => !userId(it));
   if (S.driveMod) {
@@ -168,6 +246,7 @@ $('fCsv').onchange = e => {
       megjegyzes: r.megjegyzes || '',
       katyu_hossz_cm: r.katyu_hossz_cm, katyu_szelesseg_cm: r.katyu_szelesseg_cm,
       katyu_melyseg_cm: r.katyu_melyseg_cm,
+      hiba_id: (r.hiba_id || '').trim(),
       dontes: null, hibaId: null,
     }));
     if (S.items.length && S.items[0].mono) { S.mono = S.items[0].mono; $('fMono').value = S.mono; }
@@ -255,20 +334,52 @@ function cimRendben() {
   return true;
 }
 
+/* Egy szem zöld pipa vagy piros x a két tele beviteli mező helyett: jó esetben
+   ezt egyszer kell beállítani, utána csak látni akarjuk, hogy rendben van-e. */
+function hidJelzo(allapot, szoveg) {
+  const el = $('hidAllapot');
+  if (!el) return;
+  const jelek = { ok: '✓ ', hiba: '✗ ', vár: '… ', nincs: '' };
+  el.textContent = (jelek[allapot] || '') + szoveg;
+  el.className = 'pill' + (allapot === 'ok' ? ' ok' : (allapot === 'hiba' ? ' bad' : ''));
+  /* Ha nincs rendben, nyitva mutatjuk a beállítást — különben becsukva marad. */
+  const r = $('hidReszlet');
+  if (r && allapot === 'hiba') r.open = true;
+}
+
+function keziJelzo() {
+  const el = $('keziAllapot');
+  if (!el) return;
+  const csv = $('fCsv').files.length, jpg = $('fJpg').files.length;
+  if (!csv && !jpg) { el.textContent = '—'; el.className = 'pill'; return; }
+  el.textContent = (csv ? 'CSV ✓' : 'CSV nincs') + ' · ' + jpg + ' fotó';
+  el.className = 'pill' + (csv ? ' ok' : ' bad');
+}
+
+$('fCsv').addEventListener('change', keziJelzo);
+$('fJpg').addEventListener('change', keziJelzo);
+
 $('bPing').onclick = async () => {
-  if (!cimRendben()) return;
+  if (!cimRendben()) { hidJelzo('hiba', 'nincs beállítva'); return; }
+  hidJelzo('vár', 'tesztelés');
   allapot('Kapcsolat tesztelése…');
   try {
     const j = await hid('teszt', {}, 25000);
     if (j.staging || j.kepek) {
       allapot('Kapcsolat rendben. staging: <b>' + (j.staging || '?') + '</b> · képek: <b>' +
         (j.kepek || '?') + '</b> · naplóban ' + (j.naplo_sorok === undefined ? '?' : j.naplo_sorok) +
-        ' sor.', 'ok');
+        ' sor.' + (j.adatbazis ? ' · adatbázis: <b>' + j.adatbazis + '</b>' : '') +
+        (j.adatbazis_hiba ? ' <span style="color:var(--warn)">' + j.adatbazis_hiba +
+          ' — a készre jelentés nem fog menni.</span>' : ''), 'ok');
+      hidJelzo(j.adatbazis_hiba ? 'hiba' : 'ok',
+        j.adatbazis_hiba ? 'adatbázis nem érhető el' : 'rendben');
     } else {
       allapot('A híd válaszolt (régebbi Code.gs van telepítve, az nem írja ki a mappaneveket).', 'ok');
+      hidJelzo('hiba', 'régi Code.gs van telepítve');
     }
   } catch (e) {
     allapot('Nem sikerült: ' + (e.message || e), 'hiba');
+    hidJelzo('hiba', 'nem válaszol');
   }
 };
 
@@ -294,6 +405,7 @@ $('bDrive').onclick = async () => {
       megjegyzes: r.megjegyzes || '',
       katyu_hossz_cm: r.katyu_hossz_cm, katyu_szelesseg_cm: r.katyu_szelesseg_cm,
       katyu_melyseg_cm: r.katyu_melyseg_cm,
+      hiba_id: (r.hiba_id || '').trim(),
       dontes: null, hibaId: null,
     }));
     S.driveMod = true;
@@ -330,11 +442,12 @@ async function kepUrl(it) {
 
 /* ===================== átnézés ===================== */
 
-$('bStart').onclick = () => { S.i = 0; $('cLoad').classList.add('hide'); $('cRev').classList.remove('hide'); mutat(); };
+$('bStart').onclick = () => atnezesIndit(S.mind, null);
 
 let objUrl = null;
 function mutat() {
-  while (S.i < S.items.length && S.items[S.i].dontes === 'skip') S.i++;
+  while (S.i < S.items.length &&
+    (S.items[S.i].dontes === 'skip' || S.items[S.i].dontes === 'torles')) S.i++;
   if (S.i >= S.items.length) return kesz();
   const it = S.items[S.i];
 
@@ -410,6 +523,30 @@ $('bNew').onclick = () => rogzit('new');
 $('bSkip').onclick = () => rogzit('skip');
 $('bBack').onclick = () => { if (S.i > 0) { S.i--; S.items[S.i].dontes = null; mutat(); } };
 
+/* Végleges törlés: használhatatlan vagy duplikált kép. Itt csak megjelöljük;
+   a tényleges törlés a végén, egyszerre, külön megerősítéssel történik — így
+   egy félrekattintás még visszavehető az Előző gombbal. */
+$('bTorol').onclick = () => rogzit('torles', null);
+
+$('bTorles').onclick = async () => {
+  if (!out.torles.length) return;
+  const nevek = out.torles.map(t => t.fajlnev).join('\n');
+  if (!confirm('Végleges törlés — ' + out.torles.length + ' kép a Drive kukájába kerül.\n' +
+    'Onnan 30 napig visszahozható, utána eltűnik.\n\n' + nevek)) return;
+  $('bTorles').disabled = true;
+  allapot('Törlés…');
+  try {
+    const j = await hid('kepTorol', { tetelek: out.torles });
+    const jo = (j.eredmeny || []).filter(e => e.ok).length;
+    allapot(jo + ' kép a kukába került' +
+      (jo < out.torles.length ? ', ' + (out.torles.length - jo) + ' nem sikerült' : '') + '.',
+      jo === out.torles.length ? 'ok' : 'hiba');
+  } catch (e) {
+    allapot('Törlés nem sikerült: ' + e.message, 'hiba');
+    $('bTorles').disabled = false;
+  }
+};
+
 document.addEventListener('keydown', e => {
   if ($('cRev').classList.contains('hide')) return;
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') {
@@ -417,6 +554,9 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Enter') { e.preventDefault(); rogzit('new'); }
   else if (e.key === 'd' || e.key === 'D') { e.preventDefault(); rogzit('skip'); }
+  /* A T a törlés, de csak megjelölésre — a tényleges törlés a végén,
+     megerősítéssel. Egy félreütés az Előző gombbal visszavehető. */
+  else if (e.key === 't' || e.key === 'T') { e.preventDefault(); rogzit('torles'); }
   else if (e.key === 'ArrowLeft') { e.preventDefault(); $('bBack').click(); }
   else if (e.key === '1') { $('ePrio').value = 'ALACSONY'; }
   else if (e.key === '2') { $('ePrio').value = 'KOZEPES'; }
@@ -440,7 +580,7 @@ function azonosito(it) {
 }
 
 const out = { hibak: [], megfigyelesek: [], reszletek: [], fotok: [],
-  files: [], moves: [], skips: [] };
+  keszre: [], files: [], moves: [], skips: [], torles: [] };
 
 /* Véletlen 8 jegyű hexa azonosító, ugyanabban a formában, amit az AppSheet
    használ — így a kézzel beillesztett és a bot által készített sorok
@@ -460,7 +600,8 @@ function ujId() {
 
 function kesz() {
   out.hibak = []; out.megfigyelesek = []; out.reszletek = [];
-  out.fotok = []; out.files = []; out.moves = []; out.skips = [];
+  out.fotok = []; out.keszre = []; out.files = []; out.moves = [];
+  out.skips = []; out.torles = [];
   const keptek = S.items.filter(it => it.dontes === 'new' || it.dontes === 'exist');
   const nap = keptek.length ? fmtDate(new Date(keptek[0].ido)) : fmtDate(new Date());
   const mappaNev = nap + '_' + S.mono + '_Hibafelvétel';
@@ -469,13 +610,20 @@ function kesz() {
     if (it.dontes === 'skip' && it.fileId) {
       out.skips.push({ file_id: it.fileId, sor: it.sor, allapot: 'elvetve' });
     }
+    if (it.dontes === 'torles' && it.fileId) {
+      out.torles.push({ file_id: it.fileId, sor: it.sor, fajlnev: it.fajlnev });
+    }
   }
 
   for (const it of keptek) {
     const d = new Date(it.ido);
     const dt = fmtDt(d);
     const fotoId = azonosito(it);
-    const hibaId = it.dontes === 'exist' ? it.hibaId : fotoId;
+    /* Az ellenőrzés módban készült javítási fotó egy MÁR LÉTEZŐ hibához
+       tartozik: az app küldi az azonosítóját. Ilyenkor nem nyitunk új
+       hibát, és a fotó készre jelentés típusú lesz. */
+    const keszre = !!it.hiba_id;
+    const hibaId = keszre ? it.hiba_id : (it.dontes === 'exist' ? it.hibaId : fotoId);
     const gps = it.lat + ', ' + it.lon;
     const ujNev = fotoId + '.Fajl.' + pad2(d.getUTCHours()) + pad2(d.getUTCMinutes()) + pad2(d.getUTCSeconds()) + '.jpg';
 
@@ -484,8 +632,8 @@ function kesz() {
        tehát a megfigyelést, amit a HIBAFELVETEL fotótípus egyébként
        létrehozna, nekünk kell megírni. Ugyanez adja a kulcsot a
        BurkolatMegfigyelesReszletek sorhoz. */
-    const megfId = ujId();
-    out.megfigyelesek.push({
+    const megfId = keszre ? '' : ujId();
+    if (!keszre) out.megfigyelesek.push({
       Megfigyeles_ID: megfId, Hiba_ID: hibaId, DatumIdo: dt,
       Felmero_ID: userId(it), Megjegyzes: it.leiras, GPS: gps,
       Forras: 'HIBAFELVETEL', LetrehozasIdeje: dt,
@@ -495,7 +643,7 @@ function kesz() {
        csak zajt jelentene. A terület a hosszból és szélességből számolódik. */
     const h = szam(it.katyu_hossz_cm), w = szam(it.katyu_szelesseg_cm),
           m = szam(it.katyu_melyseg_cm);
-    if (h !== null || w !== null || m !== null || it.megjegyzes) {
+    if (!keszre && (h !== null || w !== null || m !== null || it.megjegyzes)) {
       out.reszletek.push({
         Megfigyeles_ID: megfId,
         KatyuHossz_cm: h === null ? '' : h,
@@ -507,7 +655,16 @@ function kesz() {
       });
     }
 
-    if (it.dontes === 'new') {
+    if (keszre) {
+      /* A hiba sorát nem lehet vágólappal módosítani, csak hozzáfűzni — ezért
+         ez a lista a hídon megy át, külön jóváhagyással. */
+      out.keszre.push({
+        hiba_id: hibaId, felhasznalo: userId(it), ido: dt,
+        megjegyzes: it.megjegyzes || '',
+      });
+    }
+
+    if (it.dontes === 'new' && !keszre) {
       const lezart = it.statusz === 'LEZART';
       const tipus = it.tipus || 'BUR_KATYU';
       out.hibak.push({
@@ -521,7 +678,9 @@ function kesz() {
         GeometriaTipus_ID: TIPUS_GEOM[tipus] || 'PONT',
         Prioritas_ID: lezart ? '' : it.prio,
         KezelesiMod_ID: lezart ? '' : PRIO_KEZ[it.prio],
-        Statusz_ID: lezart ? 'LEZART' : 'NYITOTT',
+        /* A telefon belső jelzése 'LEZART', de a táblába a rendszer saját
+           értékkészlete kerül — a kettőt nem keverjük össze. */
+        Statusz_ID: lezart ? KESZ_STATUSZ : 'NYITOTT',
         Leiras: it.leiras,
         Megjegyzes: it.megjegyzes || '',
         AktualisMegfigyeles_ID: megfId,
@@ -532,7 +691,7 @@ function kesz() {
     }
     out.fotok.push({
       Foto_ID: fotoId, Hiba_ID: hibaId, Megfigyeles_ID: megfId,
-      FotoTipus_ID: 'HIBAFELVETEL',
+      FotoTipus_ID: keszre ? KESZ_FOTOTIPUS : 'HIBAFELVETEL',
       DatumIdo: dt, Felhasznalo_ID: userId(it), GPS: gps,
       Fajl: mappa + '/' + ujNev,
       Megjegyzes: it.leiras, LetrehozasIdeje: dt,
@@ -549,6 +708,8 @@ function kesz() {
   $('cOut').classList.remove('hide');
   const uj = out.hibak.length, kapcs = out.fotok.length - uj;
   const elvetve = S.items.filter(it => it.dontes === 'skip').length;
+  $('torlesCnt').textContent = out.torles.length;
+  $('bTorles').classList.toggle('hide', !out.torles.length);
   $('outSum').textContent = uj + ' új hiba, ' + kapcs + ' meglévőhöz kapcsolva, ' + elvetve + ' elvetve';
   const nincsId = [...new Set(keptek.filter(it => !userId(it)).map(it => it.mono))];
   if (nincsId.length) {
@@ -567,12 +728,64 @@ function kesz() {
   $('nReszl').textContent = out.reszletek.length;
   $('nFotok').textContent = out.fotok.length;
   $('cReszl').classList.toggle('hide', !out.reszletek.length);
+  $('cKeszre').classList.toggle('hide', !out.keszre.length);
+  $('kCnt').textContent = out.keszre.length;
+  $('kAllapot').textContent = '';
+  $('bKeszIr').disabled = true;
+  keszListaRajzol(out.keszre.map(k => ({ hiba_id: k.hiba_id, allapot: 'még nem ellenőrizve' })));
   $('dlCnt').textContent = out.files.length;
   $('tHibak').value = tsv(HIBAK_COLS, out.hibak);
   $('tMegf').value = tsv(MEGF_COLS, out.megfigyelesek);
   $('tReszl').value = tsv(RESZL_COLS, out.reszletek);
   $('tFotok').value = tsv(FOTOK_COLS, out.fotok);
 }
+
+/* A készre jelentés két lépésben: előbb proba módban megkérdezzük a hidat,
+   mit módosítana, és csak ha a felhasználó látta, akkor írunk. Ez az egyetlen
+   művelet, ami létező sorhoz nyúl, ezért nem megy egy kattintásra. */
+function keszListaRajzol(eredmeny) {
+  const el = $('kLista');
+  el.innerHTML = '';
+  for (const e of eredmeny) {
+    const d = document.createElement('div');
+    const jo = e.allapot === 'módosítandó' || e.allapot === 'módosítva';
+    d.innerHTML = '<code>' + e.hiba_id + '</code>' +
+      '<span class="' + (jo ? 'jo' : 'baj') + '">' + e.allapot + '</span>' +
+      (e.regi ? '<span style="color:var(--dim)">' + e.regi +
+        (e.uj ? ' → ' + e.uj : '') + '</span>' : '');
+    el.appendChild(d);
+  }
+}
+
+async function keszre(proba) {
+  if (!out.keszre.length) return;
+  const gomb = proba ? $('bKeszProba') : $('bKeszIr');
+  gomb.disabled = true;
+  $('kAllapot').textContent = proba ? 'Ellenőrzés…' : 'Írás…';
+  try {
+    const j = await hid('hibaKeszre', { tetelek: out.keszre, proba: proba });
+    const er = j.eredmeny || [];
+    keszListaRajzol(er);
+    const jok = er.filter(e => e.allapot === 'módosítandó' || e.allapot === 'módosítva').length;
+    if (proba) {
+      $('kAllapot').textContent = jok
+        ? jok + ' hiba módosítható. Nézd át a listát, és ha rendben, írd be.'
+        : 'Egyik hiba sem módosítható — a lista megmondja, miért. Írás nem indítható.';
+      $('bKeszIr').disabled = !jok;
+    } else {
+      $('kAllapot').textContent = jok + ' hiba készre jelentve. ' +
+        (er.length - jok ? (er.length - jok) + ' kimaradt, lásd a listát.' : '');
+      $('bKeszIr').disabled = true;
+    }
+  } catch (e) {
+    $('kAllapot').textContent = 'Nem sikerült: ' + e.message;
+  } finally {
+    if (proba) gomb.disabled = false;
+  }
+}
+
+$('bKeszProba').onclick = () => keszre(true);
+$('bKeszIr').onclick = () => keszre(false);
 
 for (const b of document.querySelectorAll('[data-copy]')) {
   b.onclick = () => {
@@ -615,6 +828,17 @@ $('bMove').onclick = async () => {
   }
 };
 
-$('bAgain').onclick = () => location.reload();
+$('bAgain').onclick = () => {
+  /* Ha több csoport van, nem kell újratölteni: visszamegyünk a listára, és a
+     következő feltöltő anyagát ugyanabból a betöltésből nézzük át. */
+  if (S.mind.length && csoportok(S.mind).length > 1) {
+    $('cOut').classList.add('hide');
+    $('cRev').classList.add('hide');
+    $('cLoad').classList.remove('hide');
+    csoportRajzol();
+    return;
+  }
+  location.reload();
+};
 
 })();

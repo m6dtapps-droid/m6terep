@@ -11,6 +11,9 @@
     --bg:#111317; --panel:#1b1f26; --line:#2b313b; --txt:#eef1f5; --dim:#9aa4b2;
     --ok:#3fb950; --warn:#d99a2b; --bad:#e5534b; --acc:#4c8dff;
     --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+    /* A módváltó sáv magassága: a zár és a longer mód alsó blokkja is ebből
+       számol, hogy ne tudjanak egymás alá csúszni. 8+74+10+1 = 93. */
+    --modsav-h:93px;
     --safe-r:env(safe-area-inset-right,0px);
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -28,7 +31,10 @@
 
   /* ======== NYITÓKÉPERNYŐ ======== */
   #scStart{padding-top:var(--safe-t)}
-  #hely{flex:1 1 auto;min-height:52%;display:flex;flex-direction:column;
+  /* Rugalmas, alsó korlát nélkül: a helykijelzés így is a képernyő nagyobb
+     részét kapja, de rövid kijelzőn inkább zsugorodik, mint hogy kinyomja
+     az alatta lévő blokkot. */
+  #hely{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;
     align-items:center;justify-content:center;gap:2px;padding:14px;text-align:center}
   #hUt{font-size:40px;font-weight:700;line-height:1.05;letter-spacing:.5px}
   #hUtNev{font-size:14px;color:var(--dim);max-width:92%;margin-top:3px}
@@ -41,8 +47,13 @@
     background:var(--panel);font-size:13px}
   #hUtak button[aria-pressed="true"]{border-color:var(--acc);background:#16233d;color:#cfe0ff}
 
+  /* Az alsó blokk fölé bekerült a módsáv, ezért a helyét ki kell hagyni —
+     különben a "Mit rögzítesz ma?" fele a sáv alá csúszik. */
   #also{flex:0 0 auto;border-top:1px solid var(--line);background:var(--panel);
-    padding:14px 14px calc(14px + var(--safe-b))}
+    padding:14px}
+  /* Longer módban a sáv a folyamatban van, nem fölötte lebeg, így nincs mit
+     kihagyni — a magasságot viszont itt is fixáljuk, hogy ne ugráljon. */
+  #scStart .modsav{height:auto;min-height:calc(var(--modsav-h) + var(--safe-b))}
   .lbl{font-size:11.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.9px;margin:0 0 7px 2px}
   .sor{display:flex;gap:8px}
   .sor button{flex:1;padding:11px 6px;border:1px solid var(--line);border-radius:11px;
@@ -69,15 +80,83 @@
   #statusSub{margin-top:3px;font-size:12px;color:var(--dim);display:flex;gap:9px;flex-wrap:wrap;
     align-items:center;overflow:hidden}
   #sAcc{max-width:58vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  /* Terepen, kézzel, menet közben kell eltalálni őket: 44 px az a méret,
-     ami alatt a koppintás már bizonytalan. */
-  #sKilep,#sHome{min-width:46px;min-height:40px;padding:0 13px;border:1px solid var(--line);
-    border-radius:10px;font-size:20px;line-height:1;color:var(--txt);
-    background:rgba(255,255,255,.07);display:inline-flex;align-items:center;justify-content:center}
-  #sKilep.keszen{border-color:var(--bad);color:var(--bad);background:rgba(239,83,80,.14)}
+  /* Terepen, kézzel, menet közben kell eltalálni őket: 46x40 az a méret,
+     ami alatt a koppintás már bizonytalan. Mindkét módban ugyanitt, ugyanígy. */
+  .ikon{min-width:46px;min-height:40px;padding:0 10px;border:1px solid var(--line);
+    border-radius:10px;font-size:19px;line-height:1;color:var(--txt);
+    background:rgba(255,255,255,.07);display:inline-flex;align-items:center;
+    justify-content:center;gap:4px}
+  .ikon b{font-size:14px;font-variant-numeric:tabular-nums}
+  .ikon:active{background:rgba(255,255,255,.16)}
+  #sKilep.keszen,#hKilep.keszen{border-color:var(--bad);color:var(--bad);
+    background:rgba(239,83,80,.14)}
+  .jobbra{margin-left:auto;display:flex;gap:8px}
+  .sarkok{display:flex;align-items:center;gap:8px;padding:calc(10px + var(--safe-t)) 14px 0}
+
+  /* Módváltó sáv: középen az aktuális mód, kétoldalt a másik kettő.
+     Mindig ugyanott van, úgyhogy a mód mindig egy koppintásra van. */
+  /* A longer módban a sáv a tartalom után következik, nem fölötte lebeg: így
+     a fölötte lévő blokkot semmilyen magasságnál nem vágja le. A felvételi
+     képernyőn viszont az élő kép fölé kell kerülnie, ott marad lebegő. */
+  #scStart .modsav{position:static;flex:0 0 auto}
+  .modsav{position:absolute;left:0;right:0;bottom:0;z-index:4;display:flex;gap:6px;
+    box-sizing:border-box;height:calc(var(--modsav-h) + var(--safe-b));
+    padding:8px 10px calc(10px + var(--safe-b));background:rgba(10,12,16,.88);
+    backdrop-filter:blur(8px);border-top:1px solid rgba(255,255,255,.08)}
+  .modsav{align-items:flex-end}
+  /* A váltás látszódjon is: a gombok mérete, színe és a piktogram együtt
+     mozog. Enélkül a sáv működik, de a felhasználó nem látja, mi történt. */
+  .modsav button{flex:1;height:54px;border-radius:12px;border:1px solid var(--line);
+    background:rgba(255,255,255,.05);color:var(--dim);font-size:11.5px;line-height:1.1;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+    overflow:hidden;
+    transition:height .22s ease, flex-grow .22s ease, background-color .22s ease,
+      border-color .22s ease, color .22s ease}
+  .modsav button .pikt{display:flex;align-items:center;justify-content:center;
+    transition:transform .22s ease}
+  .modsav button .pikt svg{width:22px;height:22px;display:block;
+    transition:width .22s ease, height .22s ease}
+  .modsav button .nev{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .modsav button.aktiv{flex:1.6;height:74px;border-color:#3a6ed0;background:#1d3a6b;
+    color:#eaf1ff;font-weight:650;font-size:13px;
+    box-shadow:0 0 0 1px rgba(90,150,255,.35), 0 -2px 14px rgba(40,90,180,.35)}
+  .modsav button.aktiv .pikt svg{width:34px;height:34px}
+  .modsav button:disabled{opacity:.34}
+  @media (prefers-reduced-motion:reduce){
+    .modsav button,.modsav button .pikt,.modsav button .pikt svg{transition:none}
+  }
   .verz{font-size:12px;color:var(--dim);font-weight:400;margin-left:6px;
     font-variant-numeric:tabular-nums}
   .pill.tap{border-style:solid;padding:5px 10px;min-height:30px}
+  /* Ellenőrzés módban látszania kell, melyik hibához fotózunk — ez a
+     felvétel legfontosabb kísérőadata, nem lehet csak egy értesítés. */
+  .ellJel{display:block;width:100%;margin-top:4px;padding:4px 8px;border-radius:8px;
+    background:#1d3a6b;border:1px solid #3a6ed0;color:#eaf1ff;font-size:12px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  /* Ellenőrzés mód */
+  #scEll{flex-direction:column}
+  .ellFej{padding:10px 14px 4px}
+  .ellHely{font-size:19px;font-weight:650;font-variant-numeric:tabular-nums;
+    display:flex;align-items:center;gap:8px}
+  #scEll .body{flex:1 1 auto;overflow-y:auto;-webkit-overflow-scrolling:touch;
+    padding:6px 12px calc(var(--modsav-h) + 14px + var(--safe-b))}
+  .hibaKartya{display:flex;align-items:center;gap:12px;width:100%;text-align:left;
+    padding:12px;margin-bottom:8px;border:1px solid var(--line);border-radius:12px;
+    background:var(--panel);color:var(--txt)}
+  .hibaKartya .tav{flex:0 0 72px;font-size:19px;font-weight:650;text-align:right;
+    font-variant-numeric:tabular-nums}
+  .hibaKartya .tav small{display:block;font-size:11px;font-weight:400;color:var(--dim)}
+  .hibaKartya .mit{flex:1 1 auto;min-width:0}
+  .hibaKartya .hol{font-size:14.5px;font-weight:600}
+  .hibaKartya .mi{font-size:12.5px;color:var(--dim);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hibaKartya .jel{flex:0 0 auto;font-size:11px;padding:3px 7px;border-radius:7px;
+    border:1px solid var(--line);color:var(--dim)}
+  .hibaKartya .jel.magas{border-color:var(--bad);color:var(--bad)}
+  .hibaKartya .jel.kozepes{border-color:var(--warn);color:var(--warn)}
+  .hibaKartya:active{background:rgba(255,255,255,.07)}
+  .hibaKartya.kozel{border-color:#3a6ed0;box-shadow:0 0 0 1px rgba(90,150,255,.3)}
   .pill.tap:active{background:rgba(255,255,255,.14)}
   #flip{margin-left:auto;padding:5px 11px;border:1px solid var(--line);border-radius:8px;
     font-size:12.5px;background:rgba(255,255,255,.06)}
@@ -86,23 +165,27 @@
     background:rgba(255,255,255,.05);font-size:12px}
   #sUtak button[aria-pressed="true"]{border-color:var(--acc);background:#16233d;color:#cfe0ff}
 
-  #shutterWrap{position:absolute;left:0;right:0;bottom:0;z-index:3;
-    padding:0 16px calc(18px + var(--safe-b));display:flex;align-items:center;gap:16px}
+  /* A zár a sáv FÖLÖTT, ugyanabból a változóból számolva — korábban 72px
+     volt beírva, a sáv viszont 93, ezért belógott alá. */
+  #shutterWrap{position:absolute;left:0;right:0;z-index:3;
+    bottom:calc(var(--modsav-h) + 14px + var(--safe-b));
+    padding:0 16px;display:flex;align-items:center;gap:16px}
   #shutter{width:76px;height:76px;border-radius:50%;background:#fff;border:5px solid rgba(255,255,255,.35);
     margin:0 auto;box-shadow:0 2px 16px rgba(0,0,0,.5)}
   #shutter:active{transform:scale(.94)}
-  .corner{min-width:56px;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:var(--dim)}
+  /* A két oldalsó hely fix és egyenlő szélességű, különben a zárgomb
+     elcsúszik attól, hogy az egyik oldalon gomb van, a másikon nem. */
+  .corner{width:76px;flex:0 0 76px;display:flex;flex-direction:column;align-items:center;
+    gap:3px;font-size:11px;color:var(--dim)}
   .corner b{font-size:18px;color:var(--txt);font-variant-numeric:tabular-nums}
   .cbtn{padding:8px 11px;border-radius:10px;background:rgba(10,12,16,.7);border:1px solid var(--line)}
-  #lencse{position:absolute;right:16px;bottom:calc(112px + var(--safe-b));z-index:3;
-    min-height:40px;padding:0 14px;border-radius:10px;background:rgba(10,12,16,.78);
-    border:1px solid var(--line);font-size:13.5px;font-variant-numeric:tabular-nums}
 
   @media (orientation:landscape){
     #shutterWrap{left:auto;right:0;top:0;bottom:0;width:auto;flex-direction:column;
       justify-content:center;gap:14px;padding:0 calc(14px + var(--safe-r)) 0 16px}
     #shutter{margin:0}
-    #lencse{right:calc(108px + var(--safe-r));bottom:auto;top:calc(12px + var(--safe-t))}
+    /* Fekvőben a zár a jobb szélen fut végig, ezért a módsáv nem mehet alá. */
+    .modsav{right:calc(118px + var(--safe-r))}
     #prio .box{padding-right:calc(120px + var(--safe-r))}
     #hSz{font-size:54px}
     #hUt{font-size:32px}
@@ -110,10 +193,27 @@
   }
 
   /* ======== VÁLASZTÓ PANEL ======== */
-  #prio{position:absolute;inset:0;z-index:5;display:none;flex-direction:column;justify-content:flex-end;
+  /* Görgethető, és a tartalom alulra simul a margin-top:auto-val. A
+     justify-content:flex-end ugyanezt tenné, de akkor a kifutó tetejét a
+     böngésző nem engedi elgörgetni — a felső gombok elérhetetlenné válnak.
+     Ez nem elméleti: 360x600-nál a panel teteje már -5 képpontnál volt. */
+  #prio{position:absolute;inset:0;z-index:5;display:none;flex-direction:column;
+    overflow-y:auto;-webkit-overflow-scrolling:touch;
     background:linear-gradient(to top,rgba(8,9,12,.95) 48%,rgba(8,9,12,.25))}
   #prio.on{display:flex}
-  #prio .box{padding:14px 16px calc(16px + var(--safe-b))}
+  #prio .box{margin-top:auto;padding:14px 16px calc(16px + var(--safe-b))}
+  /* Lebegő gomb a prioritássáv fölött: nem kötelező út, de látható. */
+  #reszletNyit{width:100%;margin:2px 0 10px;padding:11px;border-radius:11px;
+    border:1px dashed var(--line);background:rgba(255,255,255,.04);
+    font-size:13.5px;color:var(--dim)}
+  #reszletNyit.nyitva{border-style:solid;color:var(--txt);background:rgba(255,255,255,.08)}
+  .meretek{display:flex;gap:8px;margin-bottom:9px}
+  .meretek label,.megj{display:flex;flex-direction:column;gap:4px;font-size:11.5px;
+    color:var(--dim);flex:1}
+  .megj{margin-bottom:10px}
+  .meretek input,.megj input{padding:10px;border:1px solid var(--line);border-radius:9px;
+    background:#0e1116;color:var(--txt);font:inherit;font-size:15px;width:100%}
+  .meretek input{text-align:center;font-variant-numeric:tabular-nums}
   .tipusok{display:flex;gap:8px;margin-bottom:14px}
   .tipusok button{flex:1;padding:11px 4px;border:1px solid var(--line);border-radius:11px;
     background:var(--panel);font-size:13px}
@@ -201,6 +301,13 @@
 <body>
 
 <div class="screen on" id="scStart">
+  <div class="sarkok">
+    <button class="ikon" id="hLista" aria-label="Tételek"><span>&#9776;</span><b id="startCnt">0</b></button>
+    <div class="jobbra">
+      <button class="ikon" id="hSet" aria-label="Beállítások">&#9881;</button>
+      <button class="ikon" id="hKilep" aria-label="Kilépés">&#10005;</button>
+    </div>
+  </div>
   <div id="hely">
     <div id="hUt">—</div>
     <div id="hUtNev"></div>
@@ -220,16 +327,8 @@
       <button data-tipus="BUR_REPEDES" disabled>Repedés</button>
       <button data-tipus="VEGYES">Vegyes</button>
     </div>
-    <div class="modok">
-      <button id="modGyors">Gyors fotó</button>
-      <button id="modEllenor" class="masodlagos" disabled>Ellenőrzés</button>
-    </div>
-    <div id="startLab">
-      <button id="startLista"><span id="startCnt">0</span> tétel</button>
-      <button id="startSet">Beállítások</button>
-      <button id="startKilep">Kilépés</button>
-    </div>
   </div>
+  <nav class="modsav" id="modsavStart"></nav>
 </div>
 
 <div class="screen" id="scCap">
@@ -238,10 +337,13 @@
 
   <div id="status">
     <div id="statusMain">
-      <button id="sHome">&lsaquo;</button>
-      <button id="sKilep">&#10005;</button>
+      <button class="ikon" id="sLista" aria-label="Tételek"><span>&#9776;</span><b id="cnt">0</b></button>
       <span id="sUt">—</span><span id="sPk">—</span><span class="sz" id="sSz">—</span>
-      <button id="flip">pálya&nbsp;vált</button>
+      <span class="ellJel hide" id="sEllJel"></span>
+      <div class="jobbra">
+        <button class="ikon" id="sSet" aria-label="Beállítások">&#9881;</button>
+        <button class="ikon" id="sKilep" aria-label="Kilépés">&#10005;</button>
+      </div>
     </div>
     <div id="statusSub">
       <span id="sAcc">GPS keresése…</span>
@@ -253,13 +355,13 @@
     <div id="sUtak"></div>
   </div>
 
-  <button id="lencse" class="hide">Látószög</button>
-
   <div id="shutterWrap">
-    <button class="corner cbtn" id="toList"><b id="cnt">0</b><span>tétel</span></button>
+    <div class="corner"></div>
     <button id="shutter" aria-label="Fotó"></button>
-    <button class="corner cbtn" id="toSet"><b>&#9881;</b><span>beáll.</span></button>
+    <button class="corner cbtn" id="flip"><b>&#8646;</b><span>pálya</span></button>
   </div>
+
+  <nav class="modsav" id="modsavCap"></nav>
 
   <div id="prio">
     <div class="box">
@@ -277,6 +379,17 @@
         <button data-lane="HALADO_SAV">Haladó</button>
         <button data-lane="LEALLO_SAV">Leálló</button>
       </div>
+      <button id="reszletNyit">+ részletek hozzáadása</button>
+      <div id="reszletBlokk" class="hide">
+        <p class="lbl">Méretek centiméterben — mindegyik elhagyható</p>
+        <div class="meretek">
+          <label>hossz<input id="rHossz" type="number" inputmode="numeric" min="0" step="1"></label>
+          <label>szélesség<input id="rSzel" type="number" inputmode="numeric" min="0" step="1"></label>
+          <label>mélység<input id="rMely" type="number" inputmode="numeric" min="0" step="1"></label>
+        </div>
+        <label class="megj">megjegyzés
+          <input id="rMegj" maxlength="120" placeholder="amit érdemes tudni róla"></label>
+      </div>
       <p class="lbl">Prioritás — ez menti a felvételt</p>
       <div class="prios">
         <button class="p1" data-prio="ALACSONY"><span class="dot"></span>
@@ -291,6 +404,25 @@
       <button id="cancel">Mégse</button>
     </div>
   </div>
+</div>
+
+<!-- Ellenőrzés mód: a közeli nyitott hibák, hogy a helyszínen a javítás
+     fotója a MEGLÉVŐ hibához kapcsolódjon, ne új hibát hozzon létre. -->
+<div class="screen" id="scEll">
+  <div class="sarkok">
+    <button class="ikon" id="eLista" aria-label="Tételek"><span>&#9776;</span><b id="ellCnt">0</b></button>
+    <div class="jobbra">
+      <button class="ikon" id="eUjra" aria-label="Lista frissítése">&#8635;</button>
+      <button class="ikon" id="eSet" aria-label="Beállítások">&#9881;</button>
+      <button class="ikon" id="eKilep" aria-label="Kilépés">&#10005;</button>
+    </div>
+  </div>
+  <div class="ellFej">
+    <div class="ellHely"><span id="eHely">—</span> <span class="pill" id="eAcc"></span></div>
+    <p class="note" id="eAllapot">Nyitott hibák betöltése…</p>
+  </div>
+  <div class="body" id="ellBody"></div>
+  <nav class="modsav" id="modsavEll"></nav>
 </div>
 
 <div class="screen" id="scList">
@@ -348,7 +480,8 @@
       <h2>Rögzítő</h2>
       <div class="field"><label>Ki rögzít?</label>
         <select id="fUser"><option value="">— nincs kiválasztva —</option></select></div>
-      <div class="field"><label>Monogram — a fájlnevekbe kerül</label>
+      <p class="note" id="monoKi"></p>
+      <div class="field hide" id="monoBlokk"><label>Monogram — a fájlnevekbe kerül</label>
         <input id="fMono" maxlength="4" placeholder="MM"></div>
       <button class="big" id="btnUserFrissit">Felhasználólista frissítése a Drive-ról</button>
       <div class="field"><label>Út rögzítése, ha a GPS bizonytalan</label>
@@ -369,10 +502,6 @@
           <option value="mindig">Mindig, letöltési értesítéssel</option>
           <option value="soha">Soha</option>
         </select></div>
-      <div class="field"><label>Objektív</label>
-        <select id="fLencse"></select></div>
-      <button class="big" id="btnLencse">Látószögek felmérése</button>
-      <p class="note" id="camDiag"></p>
       <button class="big" id="btnCam">Kamera újraindítása</button>
     </div>
 
@@ -398,6 +527,10 @@
 
     <div class="szekcio">
       <h2>Karbantartás</h2>
+      <button class="big" id="btnAllapot">Állapotok frissítése az asztali oldalról</button>
+      <p class="note">Megkérdezi a naplót, mi lett a feltöltött tételekkel. Amit az
+        asztali oldalon feldolgoztál vagy elvetettél, annak a képe felszabadul a
+        telefonról — a tétel sora a listában marad, jelöléssel.</p>
       <button class="big" id="btnFriss">Teljes frissítés — gyorsítótár törlése</button>
       <button class="big" id="btnDlAll">Összes kép újraletöltése</button>
       <button class="big" id="btnCsv2">CSV export</button>
