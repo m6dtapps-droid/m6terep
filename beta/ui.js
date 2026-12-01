@@ -1,6 +1,6 @@
 /* A verzió a beállítások alján és a fejlécben is látszik. Ha kérdés, hogy
    frissült-e a telefon, ezt kell megnézni — ne a viselkedésből következtessünk. */
-const VERZIO = 'v13 béta';
+const VERZIO = 'v14 béta';
 
 /* M6 Terepi rögzítő — felület, kamera, tárolás, Drive-feltöltés.
    Saját hatókörben fut: az index.html az app.js-t is betölti, és a közös
@@ -407,6 +407,7 @@ async function ment(prio) {
   const p = State.pending;
   if (!p) return;
   if (State.tipus === 'VEGYES' && !p.tipus) { toast('Előbb válaszd ki, mi ez'); return; }
+  const megj = reszletSzoveg();   // a panel ürítése előtt kell kiolvasni
   State.pending = null;
   $('prio').classList.remove('on');
   $('freeze').style.display = 'none';
@@ -434,6 +435,7 @@ async function ment(prio) {
     kezelesimod: PRIO_KEZ[prio],
     statusz: lezart ? 'LEZART' : 'NYITOTT',
     sav: State.lane || '', elemtipus: State.lane ? LANE_ELEM[State.lane] : '',
+    megjegyzes: megj,
     pk_forras: pos.pkForras, pk_biztos: pos.pkBiztos ? 1 : 0,
     feltoltve: 0, hiba: '', blob,
   };
@@ -445,7 +447,8 @@ async function ment(prio) {
   const kellLetoltes = State.dl === 'mindig' || (State.dl === 'auto' && !hidKesz());
   if (kellLetoltes) letolt(blob, nev);
 
-  toast(szTxt + ' · ' + PRIO_NEV[prio] + ' mentve', 1400);
+  reszletUrit();   // a következő felvétel ne örökölje az előző méreteit
+  toast(szTxt + ' · ' + PRIO_NEV[prio] + (megj ? ' · ' + megj : '') + ' mentve', 1800);
   sorFeldolgoz(false);
 }
 
@@ -453,6 +456,7 @@ function megse() {
   State.pending = null;
   $('prio').classList.remove('on');
   $('freeze').style.display = 'none';
+  reszletUrit();
 }
 
 function szamlalok() {
@@ -466,7 +470,7 @@ function szamlalok() {
 const CSV_FEJ = ['uuid', 'ido', 'monogram', 'hibatipus', 'ut_id', 'oldalkod', 'szelveny_m',
   'lat', 'lon', 'pontossag_m', 'uttol_m', 'prioritas', 'kezelesimod',
   'keresztmetszeti_hely', 'elemtipus', 'pk_forras', 'pk_biztos', 'fajlnev',
-  'statusz', 'hibatipus_valasztott', 'felhasznalo_id'];
+  'statusz', 'hibatipus_valasztott', 'felhasznalo_id', 'megjegyzes'];
 
 /** Egy tétel egy oszlopának értéke. A CSV-export és a Drive-feltöltés is ezt
     használja, hogy a kettő soha ne csússzon el egymástól. */
@@ -476,6 +480,7 @@ function csvErtek(t, k) {
     case 'ido': return t.ido;
     case 'monogram': return t.mono;
     case 'felhasznalo_id': return t.userId || '';
+    case 'megjegyzes': return t.megjegyzes || '';
     case 'hibatipus': return t.hibatipus || '';
     case 'hibatipus_valasztott': return t.hibatipus_valasztott || '';
     case 'ut_id': return t.ut || '';
@@ -627,6 +632,20 @@ function userValaszt(u) {
   localStorage.setItem('mono', State.mono);
   $('fMono').value = State.mono;
   $('fUser').value = State.userId;
+  monoKiir();
+}
+
+/* A monogram a felhasználó adata, nem külön beállítás — a törzsadatból jön.
+   A kézi mező csak akkor kell, ha nincs kiválasztott felhasználó: ilyenkor
+   a Drive-híd sincs beállítva, és a fájlnévbe mégis kell valami. */
+function monoKiir() {
+  const van = !!State.userId;
+  const blokk = $('monoBlokk'), ki = $('monoKi');
+  if (blokk) blokk.classList.toggle('hide', van);
+  if (!ki) return;
+  ki.textContent = van
+    ? 'Monogram: ' + (State.mono || '—') + ' — a felhasználó törzsadatából, a fájlnevekbe ez kerül.'
+    : 'Nincs kiválasztott felhasználó, ezért a monogramot kézzel kell megadni.';
 }
 
 function userSelectFeltolt() {
@@ -639,6 +658,45 @@ function userSelectFeltolt() {
     sel.appendChild(o);
   }
   sel.value = State.userId || '';
+}
+
+/* ===================== részletek a felvételhez =====================
+   Nem kötelező út: aki nem nyitja ki, annak a folyamat változatlan. A három
+   méret és a megjegyzés a CSV `megjegyzes` oszlopába kerül, onnan pedig a
+   Hibak tábla Megjegyzes mezőjébe. Ez ideiglenes megoldás: a végleges helye
+   a burkolatmegfigyelés-részletek tábla, ha az bekötésre kerül. */
+
+function reszletNyitZar() {
+  const b = $('reszletBlokk'), g = $('reszletNyit');
+  const nyitva = b.classList.toggle('hide') === false;
+  g.classList.toggle('nyitva', nyitva);
+  g.textContent = nyitva ? '− részletek elrejtése' : '+ részletek hozzáadása';
+  if (nyitva) $('rHossz').focus();
+}
+
+function reszletUrit() {
+  for (const id of ['rHossz', 'rSzel', 'rMely', 'rMegj']) { const e = $(id); if (e) e.value = ''; }
+  const b = $('reszletBlokk'), g = $('reszletNyit');
+  if (b) b.classList.add('hide');
+  if (g) { g.classList.remove('nyitva'); g.textContent = '+ részletek hozzáadása'; }
+}
+
+/* A megjegyzés szövege: csak a megadott méretek szerepelnek benne, és a
+   mértékegység is, hogy a táblázatban egy év múlva is értelmes legyen. */
+function reszletSzoveg() {
+  const sz = id => {
+    const v = parseFloat(($(id) && $(id).value) || '');
+    return (isFinite(v) && v > 0) ? Math.round(v) : null;
+  };
+  const h = sz('rHossz'), w = sz('rSzel'), d = sz('rMely');
+  const reszek = [];
+  if (h !== null || w !== null) {
+    reszek.push((h !== null ? h : '?') + '×' + (w !== null ? w : '?') + ' cm');
+  }
+  if (d !== null) reszek.push(d + ' cm mély');
+  const megj = (($('rMegj') && $('rMegj').value) || '').trim();
+  if (megj) reszek.push(megj);
+  return reszek.join(', ');
 }
 
 /* ===================== képnéző ===================== */
@@ -796,10 +854,33 @@ function tipusAllit(t) {
 
 /* A három mód egy helyen leírva: a sáv, a váltás és a swipe is ebből dolgozik,
    így nem lehet három helyen háromféle igazság. A sorrend a sáv sorrendje. */
+/* A piktogramok SVG-k, mert a sáv váltáskor átméretezi őket, és a betűalapú
+   jelek ilyenkor elmosódnak. Mindhárom ugyanabban a 24-es rácsban van. */
+const PIKT = {
+  longer:
+    '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="currentColor" stroke-width="1.6"/>' +
+    '<path d="M6 17 L10.5 7 h3 L18 17 h-2.4l-.9-2.2H9.3L8.4 17z" fill="currentColor"/>' +
+    '</svg>',
+  gyors:
+    '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<path d="M3 8.5a2 2 0 0 1 2-2h2.2l1.2-2h7.2l1.2 2H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"' +
+    ' stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>' +
+    '<circle cx="12" cy="13" r="3.6" stroke="currentColor" stroke-width="1.6"/>' +
+    '</svg>',
+  ellenor:
+    '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<path d="M2.5 9.5 L5.5 12.5 L11 7" stroke="#4caf50" stroke-width="2.2" ' +
+    'stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M14.5 8 L21 14.5 M21 8 L14.5 14.5" stroke="#ef5350" stroke-width="2.2" ' +
+    'stroke-linecap="round"/>' +
+    '</svg>',
+};
+
 const MODOK = [
-  { id: 'longer', nev: 'longer mód', pikt: '◎', keszen: true },
-  { id: 'gyors', nev: 'gyors fotó mód', pikt: '◉', keszen: true },
-  { id: 'ellenor', nev: 'ellenőrzés mód', pikt: '✓', keszen: false },
+  { id: 'longer', nev: 'longer mód', keszen: true },
+  { id: 'gyors', nev: 'gyors fotó mód', keszen: true },
+  { id: 'ellenor', nev: 'ellenőrzés mód', keszen: false },
 ];
 
 function modAktualis() {
@@ -823,7 +904,8 @@ function modsavRajzol() {
       MODOK[(i + 1) % MODOK.length]);
     for (const m of sorrend) {
       const b = document.createElement('button');
-      b.innerHTML = '<span class="pikt">' + m.pikt + '</span><span>' + m.nev + '</span>';
+      b.innerHTML = '<span class="pikt">' + PIKT[m.id] + '</span>' +
+        '<span class="nev">' + m.nev + '</span>';
       if (m.id === most) b.className = 'aktiv';
       if (!m.keszen) b.disabled = true;
       b.onclick = () => modValt(m.id);
@@ -923,6 +1005,7 @@ function kotesek() {
   }
 
   // lista és szerkesztés
+  kot('reszletNyit', reszletNyitZar);
   kot('listBack', () => show(State.mod ? 'scCap' : 'scStart'));
   $('exportCsv').onclick = csvExport;
   $('editMegse').onclick = () => { State.szerkesztett = null; show('scList'); };
@@ -941,6 +1024,7 @@ function kotesek() {
   $('fMono').oninput = e => {
     State.mono = (e.target.value || 'MM').toUpperCase().trim();
     localStorage.setItem('mono', State.mono);
+    monoKiir();
   };
   $('fUser').onchange = e => {
     const u = State.userek.find(x => x.id === e.target.value);
@@ -948,6 +1032,7 @@ function kotesek() {
     else {
       State.userId = ''; State.userNev = '';
       localStorage.removeItem('userId'); localStorage.removeItem('userNev');
+      monoKiir();
     }
   };
   $('btnUserFrissit').onclick = () => userekFrissit(false);

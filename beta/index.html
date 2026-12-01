@@ -41,8 +41,10 @@
     background:var(--panel);font-size:13px}
   #hUtak button[aria-pressed="true"]{border-color:var(--acc);background:#16233d;color:#cfe0ff}
 
+  /* Az alsó blokk fölé bekerült a módsáv, ezért a helyét ki kell hagyni —
+     különben a "Mit rögzítesz ma?" fele a sáv alá csúszik. */
   #also{flex:0 0 auto;border-top:1px solid var(--line);background:var(--panel);
-    padding:14px 14px calc(14px + var(--safe-b))}
+    padding:14px 14px calc(84px + var(--safe-b))}
   .lbl{font-size:11.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.9px;margin:0 0 7px 2px}
   .sor{display:flex;gap:8px}
   .sor button{flex:1;padding:11px 6px;border:1px solid var(--line);border-radius:11px;
@@ -87,13 +89,28 @@
   .modsav{position:absolute;left:0;right:0;bottom:0;z-index:4;display:flex;gap:6px;
     padding:8px 10px calc(10px + var(--safe-b));background:rgba(10,12,16,.88);
     backdrop-filter:blur(8px);border-top:1px solid rgba(255,255,255,.08)}
-  .modsav button{flex:1;min-height:52px;border-radius:12px;border:1px solid var(--line);
-    background:rgba(255,255,255,.05);color:var(--dim);font-size:12.5px;line-height:1.15;
-    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
-  .modsav button .pikt{font-size:19px;line-height:1}
-  .modsav button.aktiv{flex:1.5;border-color:#2b55a0;background:#1d3a6b;color:#dbe8ff;
-    font-weight:650;font-size:13.5px}
+  .modsav{align-items:flex-end}
+  /* A váltás látszódjon is: a gombok mérete, színe és a piktogram együtt
+     mozog. Enélkül a sáv működik, de a felhasználó nem látja, mi történt. */
+  .modsav button{flex:1;height:54px;border-radius:12px;border:1px solid var(--line);
+    background:rgba(255,255,255,.05);color:var(--dim);font-size:11.5px;line-height:1.1;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+    overflow:hidden;
+    transition:height .22s ease, flex-grow .22s ease, background-color .22s ease,
+      border-color .22s ease, color .22s ease}
+  .modsav button .pikt{display:flex;align-items:center;justify-content:center;
+    transition:transform .22s ease}
+  .modsav button .pikt svg{width:22px;height:22px;display:block;
+    transition:width .22s ease, height .22s ease}
+  .modsav button .nev{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .modsav button.aktiv{flex:1.6;height:74px;border-color:#3a6ed0;background:#1d3a6b;
+    color:#eaf1ff;font-weight:650;font-size:13px;
+    box-shadow:0 0 0 1px rgba(90,150,255,.35), 0 -2px 14px rgba(40,90,180,.35)}
+  .modsav button.aktiv .pikt svg{width:34px;height:34px}
   .modsav button:disabled{opacity:.34}
+  @media (prefers-reduced-motion:reduce){
+    .modsav button,.modsav button .pikt,.modsav button .pikt svg{transition:none}
+  }
   .verz{font-size:12px;color:var(--dim);font-weight:400;margin-left:6px;
     font-variant-numeric:tabular-nums}
   .pill.tap{border-style:solid;padding:5px 10px;min-height:30px}
@@ -110,7 +127,10 @@
   #shutter{width:76px;height:76px;border-radius:50%;background:#fff;border:5px solid rgba(255,255,255,.35);
     margin:0 auto;box-shadow:0 2px 16px rgba(0,0,0,.5)}
   #shutter:active{transform:scale(.94)}
-  .corner{min-width:56px;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:var(--dim)}
+  /* A két oldalsó hely fix és egyenlő szélességű, különben a zárgomb
+     elcsúszik attól, hogy az egyik oldalon gomb van, a másikon nem. */
+  .corner{width:76px;flex:0 0 76px;display:flex;flex-direction:column;align-items:center;
+    gap:3px;font-size:11px;color:var(--dim)}
   .corner b{font-size:18px;color:var(--txt);font-variant-numeric:tabular-nums}
   .cbtn{padding:8px 11px;border-radius:10px;background:rgba(10,12,16,.7);border:1px solid var(--line)}
 
@@ -131,6 +151,18 @@
     background:linear-gradient(to top,rgba(8,9,12,.95) 48%,rgba(8,9,12,.25))}
   #prio.on{display:flex}
   #prio .box{padding:14px 16px calc(16px + var(--safe-b))}
+  /* Lebegő gomb a prioritássáv fölött: nem kötelező út, de látható. */
+  #reszletNyit{width:100%;margin:2px 0 10px;padding:11px;border-radius:11px;
+    border:1px dashed var(--line);background:rgba(255,255,255,.04);
+    font-size:13.5px;color:var(--dim)}
+  #reszletNyit.nyitva{border-style:solid;color:var(--txt);background:rgba(255,255,255,.08)}
+  .meretek{display:flex;gap:8px;margin-bottom:9px}
+  .meretek label,.megj{display:flex;flex-direction:column;gap:4px;font-size:11.5px;
+    color:var(--dim);flex:1}
+  .megj{margin-bottom:10px}
+  .meretek input,.megj input{padding:10px;border:1px solid var(--line);border-radius:9px;
+    background:#0e1116;color:var(--txt);font:inherit;font-size:15px;width:100%}
+  .meretek input{text-align:center;font-variant-numeric:tabular-nums}
   .tipusok{display:flex;gap:8px;margin-bottom:14px}
   .tipusok button{flex:1;padding:11px 4px;border:1px solid var(--line);border-radius:11px;
     background:var(--panel);font-size:13px}
@@ -295,6 +327,17 @@
         <button data-lane="HALADO_SAV">Haladó</button>
         <button data-lane="LEALLO_SAV">Leálló</button>
       </div>
+      <button id="reszletNyit">+ részletek hozzáadása</button>
+      <div id="reszletBlokk" class="hide">
+        <p class="lbl">Méretek centiméterben — mindegyik elhagyható</p>
+        <div class="meretek">
+          <label>hossz<input id="rHossz" type="number" inputmode="numeric" min="0" step="1"></label>
+          <label>szélesség<input id="rSzel" type="number" inputmode="numeric" min="0" step="1"></label>
+          <label>mélység<input id="rMely" type="number" inputmode="numeric" min="0" step="1"></label>
+        </div>
+        <label class="megj">megjegyzés
+          <input id="rMegj" maxlength="120" placeholder="amit érdemes tudni róla"></label>
+      </div>
       <p class="lbl">Prioritás — ez menti a felvételt</p>
       <div class="prios">
         <button class="p1" data-prio="ALACSONY"><span class="dot"></span>
@@ -366,7 +409,8 @@
       <h2>Rögzítő</h2>
       <div class="field"><label>Ki rögzít?</label>
         <select id="fUser"><option value="">— nincs kiválasztva —</option></select></div>
-      <div class="field"><label>Monogram — a fájlnevekbe kerül</label>
+      <p class="note" id="monoKi"></p>
+      <div class="field hide" id="monoBlokk"><label>Monogram — a fájlnevekbe kerül</label>
         <input id="fMono" maxlength="4" placeholder="MM"></div>
       <button class="big" id="btnUserFrissit">Felhasználólista frissítése a Drive-ról</button>
       <div class="field"><label>Út rögzítése, ha a GPS bizonytalan</label>

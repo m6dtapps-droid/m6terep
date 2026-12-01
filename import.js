@@ -159,6 +159,7 @@ $('fCsv').onchange = e => {
       statusz: r.statusz || 'NYITOTT',
       felhasznaloId: r.felhasznalo_id || '',
       leiras: alapLeiras(r.hibatipus_valasztott || r.hibatipus, r.prioritas, r.statusz),
+      megjegyzes: r.megjegyzes || '',
       dontes: null, hibaId: null,
     }));
     if (S.items.length && S.items[0].mono) { S.mono = S.items[0].mono; $('fMono').value = S.mono; }
@@ -282,6 +283,7 @@ $('bDrive').onclick = async () => {
       statusz: r.statusz || 'NYITOTT',
       felhasznaloId: r.felhasznalo_id || '',
       leiras: alapLeiras(r.hibatipus_valasztott || r.hibatipus, r.prioritas, r.statusz),
+      megjegyzes: r.megjegyzes || '',
       dontes: null, hibaId: null,
     }));
     S.driveMod = true;
@@ -465,6 +467,7 @@ function kesz() {
         KezelesiMod_ID: lezart ? '' : PRIO_KEZ[it.prio],
         Statusz_ID: lezart ? 'LEZART' : 'NYITOTT',
         Leiras: it.leiras,
+        Megjegyzes: it.megjegyzes || '',
         Rogzitette: userId(it), RogzitesIdeje: dt, TorlesreJelolve: 'FALSE',
         Keszrejelento: lezart ? userId(it) : '',
         KeszrejelentesIdeje: lezart ? dt : '',
