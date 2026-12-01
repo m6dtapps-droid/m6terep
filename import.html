@@ -186,8 +186,8 @@ valamint a Drive-ba másolható, átnevezett képeket készít. Semmit nem küld
   </div>
 
   <p class="step" data-n="2" style="margin-top:18px"><b>Illeszd be a sorokat</b> a Google Sheetbe.
-    Kattints a <code>Hibak</code> lap első <i>üres</i> sorának A oszlopába, és nyomj <kbd>Ctrl</kbd>+<kbd>V</kbd>-t.
-    Ugyanígy a <code>Fotok</code> lapon.</p>
+    Mindegyik blokknál kattints a saját lapjának első <i>üres</i> sorának A oszlopába, és nyomj
+    <kbd>Ctrl</kbd>+<kbd>V</kbd>-t. A sorrend mindegy, a hivatkozások azonosítóval mennek.</p>
 
   <div class="row" style="margin-top:12px">
     <div class="f">
@@ -196,9 +196,22 @@ valamint a Drive-ba másolható, átnevezett képeket készít. Semmit nem küld
       <button class="btn" style="margin-top:8px" data-copy="tHibak">Másolás vágólapra</button>
     </div>
     <div class="f">
+      <label>HibaMegfigyelesek — <span id="nMegf">0</span> sor</label>
+      <textarea id="tMegf" readonly></textarea>
+      <button class="btn" style="margin-top:8px" data-copy="tMegf">Másolás vágólapra</button>
+    </div>
+  </div>
+
+  <div class="row" style="margin-top:12px">
+    <div class="f">
       <label>Fotok — <span id="nFotok">0</span> sor</label>
       <textarea id="tFotok" readonly></textarea>
       <button class="btn" style="margin-top:8px" data-copy="tFotok">Másolás vágólapra</button>
+    </div>
+    <div class="f hide" id="cReszl">
+      <label>BurkolatMegfigyelesReszletek — <span id="nReszl">0</span> sor</label>
+      <textarea id="tReszl" readonly></textarea>
+      <button class="btn" style="margin-top:8px" data-copy="tReszl">Másolás vágólapra</button>
     </div>
   </div>
 

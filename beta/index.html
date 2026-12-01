@@ -28,7 +28,10 @@
 
   /* ======== NYITÓKÉPERNYŐ ======== */
   #scStart{padding-top:var(--safe-t)}
-  #hely{flex:1 1 auto;min-height:52%;display:flex;flex-direction:column;
+  /* Rugalmas, alsó korlát nélkül: a helykijelzés így is a képernyő nagyobb
+     részét kapja, de rövid kijelzőn inkább zsugorodik, mint hogy kinyomja
+     az alatta lévő blokkot. */
+  #hely{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;
     align-items:center;justify-content:center;gap:2px;padding:14px;text-align:center}
   #hUt{font-size:40px;font-weight:700;line-height:1.05;letter-spacing:.5px}
   #hUtNev{font-size:14px;color:var(--dim);max-width:92%;margin-top:3px}
@@ -44,7 +47,7 @@
   /* Az alsó blokk fölé bekerült a módsáv, ezért a helyét ki kell hagyni —
      különben a "Mit rögzítesz ma?" fele a sáv alá csúszik. */
   #also{flex:0 0 auto;border-top:1px solid var(--line);background:var(--panel);
-    padding:14px 14px calc(84px + var(--safe-b))}
+    padding:14px}
   .lbl{font-size:11.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.9px;margin:0 0 7px 2px}
   .sor{display:flex;gap:8px}
   .sor button{flex:1;padding:11px 6px;border:1px solid var(--line);border-radius:11px;
@@ -86,6 +89,10 @@
 
   /* Módváltó sáv: középen az aktuális mód, kétoldalt a másik kettő.
      Mindig ugyanott van, úgyhogy a mód mindig egy koppintásra van. */
+  /* A longer módban a sáv a tartalom után következik, nem fölötte lebeg: így
+     a fölötte lévő blokkot semmilyen magasságnál nem vágja le. A felvételi
+     képernyőn viszont az élő kép fölé kell kerülnie, ott marad lebegő. */
+  #scStart .modsav{position:static;flex:0 0 auto}
   .modsav{position:absolute;left:0;right:0;bottom:0;z-index:4;display:flex;gap:6px;
     padding:8px 10px calc(10px + var(--safe-b));background:rgba(10,12,16,.88);
     backdrop-filter:blur(8px);border-top:1px solid rgba(255,255,255,.08)}
@@ -147,10 +154,15 @@
   }
 
   /* ======== VÁLASZTÓ PANEL ======== */
-  #prio{position:absolute;inset:0;z-index:5;display:none;flex-direction:column;justify-content:flex-end;
+  /* Görgethető, és a tartalom alulra simul a margin-top:auto-val. A
+     justify-content:flex-end ugyanezt tenné, de akkor a kifutó tetejét a
+     böngésző nem engedi elgörgetni — a felső gombok elérhetetlenné válnak.
+     Ez nem elméleti: 360x600-nál a panel teteje már -5 képpontnál volt. */
+  #prio{position:absolute;inset:0;z-index:5;display:none;flex-direction:column;
+    overflow-y:auto;-webkit-overflow-scrolling:touch;
     background:linear-gradient(to top,rgba(8,9,12,.95) 48%,rgba(8,9,12,.25))}
   #prio.on{display:flex}
-  #prio .box{padding:14px 16px calc(16px + var(--safe-b))}
+  #prio .box{margin-top:auto;padding:14px 16px calc(16px + var(--safe-b))}
   /* Lebegő gomb a prioritássáv fölött: nem kötelező út, de látható. */
   #reszletNyit{width:100%;margin:2px 0 10px;padding:11px;border-radius:11px;
     border:1px dashed var(--line);background:rgba(255,255,255,.04);

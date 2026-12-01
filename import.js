@@ -24,6 +24,12 @@ const FOTOK_COLS = ['Foto_ID', 'Hiba_ID', 'Megfigyeles_ID', 'Objektum_ID', 'Beja
   'Megjegyzes', 'LetrehozasIdeje', 'Auto_ReferenciaSzelveny_ID', 'Auto_Ut_ID', 'Auto_OldalKod',
   'Auto_Szelveny_m', 'Ut_ID', 'OldalKod', 'Szelveny_m', 'JavasoltObjektum_ID'];
 
+const MEGF_COLS = ['Megfigyeles_ID', 'Hiba_ID', 'DatumIdo', 'Felmero_ID', 'Bejaras_ID',
+  'Allapot_ID', 'Megjegyzes', 'GPS', 'Forras', 'LetrehozasIdeje'];
+
+const RESZL_COLS = ['Megfigyeles_ID', 'KatyuHossz_cm', 'KatyuSzelesseg_cm',
+  'KatyuMelyseg_cm', 'KatyuTerulet_m2', 'Megjegyzes'];
+
 const LANE_ELEM = { ELOZO_SAV: 'A-1', HALADO_SAV: 'A-2', LEALLO_SAV: 'A-3' };
 const PRIO_KEZ = { ALACSONY: 'MONITORING', KOZEPES: '', MAGAS: 'JAVITANDO' };
 const KOZEL_M = 60;      // ennyin belül ajánlunk meglévő hibát
@@ -160,6 +166,8 @@ $('fCsv').onchange = e => {
       felhasznaloId: r.felhasznalo_id || '',
       leiras: alapLeiras(r.hibatipus_valasztott || r.hibatipus, r.prioritas, r.statusz),
       megjegyzes: r.megjegyzes || '',
+      katyu_hossz_cm: r.katyu_hossz_cm, katyu_szelesseg_cm: r.katyu_szelesseg_cm,
+      katyu_melyseg_cm: r.katyu_melyseg_cm,
       dontes: null, hibaId: null,
     }));
     if (S.items.length && S.items[0].mono) { S.mono = S.items[0].mono; $('fMono').value = S.mono; }
@@ -284,6 +292,8 @@ $('bDrive').onclick = async () => {
       felhasznaloId: r.felhasznalo_id || '',
       leiras: alapLeiras(r.hibatipus_valasztott || r.hibatipus, r.prioritas, r.statusz),
       megjegyzes: r.megjegyzes || '',
+      katyu_hossz_cm: r.katyu_hossz_cm, katyu_szelesseg_cm: r.katyu_szelesseg_cm,
+      katyu_melyseg_cm: r.katyu_melyseg_cm,
       dontes: null, hibaId: null,
     }));
     S.driveMod = true;
@@ -429,10 +439,28 @@ function azonosito(it) {
   return s;
 }
 
-const out = { hibak: [], fotok: [], files: [], moves: [], skips: [] };
+const out = { hibak: [], megfigyelesek: [], reszletek: [], fotok: [],
+  files: [], moves: [], skips: [] };
+
+/* Véletlen 8 jegyű hexa azonosító, ugyanabban a formában, amit az AppSheet
+   használ — így a kézzel beillesztett és a bot által készített sorok
+   azonosítói nem különböznek ránézésre sem. */
+/** Szám vagy semmi: az üres és a hibás érték egyformán null. */
+function szam(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const x = parseFloat(v);
+  return isFinite(x) && x > 0 ? Math.round(x) : null;
+}
+
+function ujId() {
+  let s = '';
+  while (s.length < 8) s += Math.floor(Math.random() * 16).toString(16);
+  return s;
+}
 
 function kesz() {
-  out.hibak = []; out.fotok = []; out.files = []; out.moves = []; out.skips = [];
+  out.hibak = []; out.megfigyelesek = []; out.reszletek = [];
+  out.fotok = []; out.files = []; out.moves = []; out.skips = [];
   const keptek = S.items.filter(it => it.dontes === 'new' || it.dontes === 'exist');
   const nap = keptek.length ? fmtDate(new Date(keptek[0].ido)) : fmtDate(new Date());
   const mappaNev = nap + '_' + S.mono + '_Hibafelvétel';
@@ -451,6 +479,34 @@ function kesz() {
     const gps = it.lat + ', ' + it.lon;
     const ujNev = fotoId + '.Fajl.' + pad2(d.getUTCHours()) + pad2(d.getUTCMinutes()) + pad2(d.getUTCSeconds()) + '.jpg';
 
+    /* Megfigyelés minden megtartott tételhez. Erre azért van szükség, mert az
+       AppSheet botjai nem futnak le arra, amit közvetlenül a lapra írunk —
+       tehát a megfigyelést, amit a HIBAFELVETEL fotótípus egyébként
+       létrehozna, nekünk kell megírni. Ugyanez adja a kulcsot a
+       BurkolatMegfigyelesReszletek sorhoz. */
+    const megfId = ujId();
+    out.megfigyelesek.push({
+      Megfigyeles_ID: megfId, Hiba_ID: hibaId, DatumIdo: dt,
+      Felmero_ID: userId(it), Megjegyzes: it.leiras, GPS: gps,
+      Forras: 'HIBAFELVETEL', LetrehozasIdeje: dt,
+    });
+
+    /* Részletek csak akkor, ha tényleg van mit beírni: üres sor a lapon
+       csak zajt jelentene. A terület a hosszból és szélességből számolódik. */
+    const h = szam(it.katyu_hossz_cm), w = szam(it.katyu_szelesseg_cm),
+          m = szam(it.katyu_melyseg_cm);
+    if (h !== null || w !== null || m !== null || it.megjegyzes) {
+      out.reszletek.push({
+        Megfigyeles_ID: megfId,
+        KatyuHossz_cm: h === null ? '' : h,
+        KatyuSzelesseg_cm: w === null ? '' : w,
+        KatyuMelyseg_cm: m === null ? '' : m,
+        KatyuTerulet_m2: (h !== null && w !== null)
+          ? Math.round(h * w / 10000 * 100) / 100 : '',
+        Megjegyzes: it.megjegyzes || '',
+      });
+    }
+
     if (it.dontes === 'new') {
       const lezart = it.statusz === 'LEZART';
       const tipus = it.tipus || 'BUR_KATYU';
@@ -468,13 +524,15 @@ function kesz() {
         Statusz_ID: lezart ? 'LEZART' : 'NYITOTT',
         Leiras: it.leiras,
         Megjegyzes: it.megjegyzes || '',
+        AktualisMegfigyeles_ID: megfId,
         Rogzitette: userId(it), RogzitesIdeje: dt, TorlesreJelolve: 'FALSE',
         Keszrejelento: lezart ? userId(it) : '',
         KeszrejelentesIdeje: lezart ? dt : '',
       });
     }
     out.fotok.push({
-      Foto_ID: fotoId, Hiba_ID: hibaId, FotoTipus_ID: 'HIBAFELVETEL',
+      Foto_ID: fotoId, Hiba_ID: hibaId, Megfigyeles_ID: megfId,
+      FotoTipus_ID: 'HIBAFELVETEL',
       DatumIdo: dt, Felhasznalo_ID: userId(it), GPS: gps,
       Fajl: mappa + '/' + ujNev,
       Megjegyzes: it.leiras, LetrehozasIdeje: dt,
@@ -505,9 +563,14 @@ function kesz() {
   $('outDrive').classList.toggle('hide', !S.driveMod);
   $('outKezi').classList.toggle('hide', S.driveMod);
   $('nHibak').textContent = out.hibak.length;
+  $('nMegf').textContent = out.megfigyelesek.length;
+  $('nReszl').textContent = out.reszletek.length;
   $('nFotok').textContent = out.fotok.length;
+  $('cReszl').classList.toggle('hide', !out.reszletek.length);
   $('dlCnt').textContent = out.files.length;
   $('tHibak').value = tsv(HIBAK_COLS, out.hibak);
+  $('tMegf').value = tsv(MEGF_COLS, out.megfigyelesek);
+  $('tReszl').value = tsv(RESZL_COLS, out.reszletek);
   $('tFotok').value = tsv(FOTOK_COLS, out.fotok);
 }
 

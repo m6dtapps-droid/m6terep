@@ -1,6 +1,6 @@
 /* A verzió a beállítások alján és a fejlécben is látszik. Ha kérdés, hogy
    frissült-e a telefon, ezt kell megnézni — ne a viselkedésből következtessünk. */
-const VERZIO = 'v14 béta';
+const VERZIO = 'v16 béta';
 
 /* M6 Terepi rögzítő — felület, kamera, tárolás, Drive-feltöltés.
    Saját hatókörben fut: az index.html az app.js-t is betölti, és a közös
@@ -407,7 +407,7 @@ async function ment(prio) {
   const p = State.pending;
   if (!p) return;
   if (State.tipus === 'VEGYES' && !p.tipus) { toast('Előbb válaszd ki, mi ez'); return; }
-  const megj = reszletSzoveg();   // a panel ürítése előtt kell kiolvasni
+  const resz = reszletAdat();   // a panel ürítése előtt kell kiolvasni
   State.pending = null;
   $('prio').classList.remove('on');
   $('freeze').style.display = 'none';
@@ -435,7 +435,8 @@ async function ment(prio) {
     kezelesimod: PRIO_KEZ[prio],
     statusz: lezart ? 'LEZART' : 'NYITOTT',
     sav: State.lane || '', elemtipus: State.lane ? LANE_ELEM[State.lane] : '',
-    megjegyzes: megj,
+    megjegyzes: resz.megjegyzes,
+    katyu_hossz_cm: resz.hossz, katyu_szelesseg_cm: resz.szel, katyu_melyseg_cm: resz.mely,
     pk_forras: pos.pkForras, pk_biztos: pos.pkBiztos ? 1 : 0,
     feltoltve: 0, hiba: '', blob,
   };
@@ -448,7 +449,8 @@ async function ment(prio) {
   if (kellLetoltes) letolt(blob, nev);
 
   reszletUrit();   // a következő felvétel ne örökölje az előző méreteit
-  toast(szTxt + ' · ' + PRIO_NEV[prio] + (megj ? ' · ' + megj : '') + ' mentve', 1800);
+  const osszegzes = reszletSzoveg(resz);
+  toast(szTxt + ' · ' + PRIO_NEV[prio] + (osszegzes ? ' · ' + osszegzes : '') + ' mentve', 1800);
   sorFeldolgoz(false);
 }
 
@@ -470,7 +472,8 @@ function szamlalok() {
 const CSV_FEJ = ['uuid', 'ido', 'monogram', 'hibatipus', 'ut_id', 'oldalkod', 'szelveny_m',
   'lat', 'lon', 'pontossag_m', 'uttol_m', 'prioritas', 'kezelesimod',
   'keresztmetszeti_hely', 'elemtipus', 'pk_forras', 'pk_biztos', 'fajlnev',
-  'statusz', 'hibatipus_valasztott', 'felhasznalo_id', 'megjegyzes'];
+  'statusz', 'hibatipus_valasztott', 'felhasznalo_id', 'megjegyzes',
+  'katyu_hossz_cm', 'katyu_szelesseg_cm', 'katyu_melyseg_cm'];
 
 /** Egy tétel egy oszlopának értéke. A CSV-export és a Drive-feltöltés is ezt
     használja, hogy a kettő soha ne csússzon el egymástól. */
@@ -481,6 +484,9 @@ function csvErtek(t, k) {
     case 'monogram': return t.mono;
     case 'felhasznalo_id': return t.userId || '';
     case 'megjegyzes': return t.megjegyzes || '';
+    case 'katyu_hossz_cm': return t.katyu_hossz_cm == null ? '' : t.katyu_hossz_cm;
+    case 'katyu_szelesseg_cm': return t.katyu_szelesseg_cm == null ? '' : t.katyu_szelesseg_cm;
+    case 'katyu_melyseg_cm': return t.katyu_melyseg_cm == null ? '' : t.katyu_melyseg_cm;
     case 'hibatipus': return t.hibatipus || '';
     case 'hibatipus_valasztott': return t.hibatipus_valasztott || '';
     case 'ut_id': return t.ut || '';
@@ -681,21 +687,28 @@ function reszletUrit() {
   if (g) { g.classList.remove('nyitva'); g.textContent = '+ részletek hozzáadása'; }
 }
 
-/* A megjegyzés szövege: csak a megadott méretek szerepelnek benne, és a
-   mértékegység is, hogy a táblázatban egy év múlva is értelmes legyen. */
-function reszletSzoveg() {
+/* A méretek külön számként mennek, nem szövegbe gyúrva: a céljuk a
+   BurkolatMegfigyelesReszletek lap három cm-mezője, és onnan számolható
+   terület. Szövegként később ki kellene bányászni őket. */
+function reszletAdat() {
   const sz = id => {
     const v = parseFloat(($(id) && $(id).value) || '');
     return (isFinite(v) && v > 0) ? Math.round(v) : null;
   };
-  const h = sz('rHossz'), w = sz('rSzel'), d = sz('rMely');
+  return {
+    hossz: sz('rHossz'), szel: sz('rSzel'), mely: sz('rMely'),
+    megjegyzes: (($('rMegj') && $('rMegj').value) || '').trim(),
+  };
+}
+
+/** Csak a visszajelzéshez — a táblába a számok mennek, nem ez a szöveg. */
+function reszletSzoveg(r) {
   const reszek = [];
-  if (h !== null || w !== null) {
-    reszek.push((h !== null ? h : '?') + '×' + (w !== null ? w : '?') + ' cm');
+  if (r.hossz !== null || r.szel !== null) {
+    reszek.push((r.hossz !== null ? r.hossz : '?') + '×' + (r.szel !== null ? r.szel : '?') + ' cm');
   }
-  if (d !== null) reszek.push(d + ' cm mély');
-  const megj = (($('rMegj') && $('rMegj').value) || '').trim();
-  if (megj) reszek.push(megj);
+  if (r.mely !== null) reszek.push(r.mely + ' cm mély');
+  if (r.megjegyzes) reszek.push(r.megjegyzes);
   return reszek.join(', ');
 }
 
@@ -877,9 +890,12 @@ const PIKT = {
     '</svg>',
 };
 
+/* A sáv sorrendje FIX, nem forog: balra gyors fotó, középen longer, jobbra
+   ellenőrzés. Csak a kiemelés mozog, a gombok helye nem — így a mozdulat
+   megtanulható, és nem kell ránézni, hová nyúlunk. */
 const MODOK = [
-  { id: 'longer', nev: 'longer mód', keszen: true },
   { id: 'gyors', nev: 'gyors fotó mód', keszen: true },
+  { id: 'longer', nev: 'longer mód', keszen: true },
   { id: 'ellenor', nev: 'ellenőrzés mód', keszen: false },
 ];
 
@@ -898,11 +914,7 @@ function modsavRajzol() {
     if (el.dataset.sig === sig) continue;
     el.dataset.sig = sig;
     el.innerHTML = '';
-    const sorrend = [];
-    const i = MODOK.findIndex(m => m.id === most);
-    sorrend.push(MODOK[(i + MODOK.length - 1) % MODOK.length], MODOK[i],
-      MODOK[(i + 1) % MODOK.length]);
-    for (const m of sorrend) {
+    for (const m of MODOK) {
       const b = document.createElement('button');
       b.innerHTML = '<span class="pikt">' + PIKT[m.id] + '</span>' +
         '<span class="nev">' + m.nev + '</span>';
