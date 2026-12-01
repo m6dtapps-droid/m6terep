@@ -1,3 +1,7 @@
+/* A verzió a beállítások alján és a fejlécben is látszik. Ha kérdés, hogy
+   frissült-e a telefon, ezt kell megnézni — ne a viselkedésből következtessünk. */
+const VERZIO = 'v11';
+
 /* M6 Terepi rögzítő — felület, kamera, tárolás, Drive-feltöltés.
    Saját hatókörben fut: az index.html az app.js-t is betölti, és a közös
    globális térben egy névütközés némán megölné ezt a fájlt. */
@@ -892,6 +896,16 @@ function modIndit(mod) {
 
 /* ===================== kötések ===================== */
 
+/* Eddig egyetlen hiányzó elem elég volt ahhoz, hogy a kötések hátralévő
+   része némán kimaradjon — az app futott, csak a gombok fele nem élt.
+   Mostantól a hiba látszik, és a többi kötés megépül. */
+const kotesHibak = [];
+function kot(id, fn) {
+  const el = $(id);
+  if (!el) { kotesHibak.push(id); return; }
+  el.onclick = fn;
+}
+
 function kotesek() {
   // nyitóképernyő
   for (const b of document.querySelectorAll('#tipusValaszto button')) {
@@ -1032,6 +1046,17 @@ function kotesek() {
     if (voltKep) await startCam(true);
     camLista();
   };
+  kot('btnFriss', async () => {
+    if (!confirm('Teljes frissítés: a gyorsítótár törlődik, és az app újraindul.\n' +
+      'A rögzített tételek és a beállítások megmaradnak.')) return;
+    try {
+      if ('serviceWorker' in navigator) {
+        for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+      }
+      for (const k of await caches.keys()) await caches.delete(k);
+    } catch (e) { /* ha nincs mit törölni, az sem baj */ }
+    location.reload();
+  });
   $('btnCam').onclick = async () => {
     const ok = await startCam();
     toast(ok ? 'Kamera újraindítva' : 'Nem sikerült');
@@ -1069,13 +1094,15 @@ function kotesek() {
 function diagFrissit() {
   const t = halozatTipus();
   $('diag').textContent =
+    'Verzió: ' + VERZIO + '. ' +
     'Betöltött vonalak: ' + G.LINES.length + '. ' +
     'Kapcsolat típusa: ' + (t || 'a böngésző nem adja meg') + '. ' +
     (State.halo === 'wifi' && !t
       ? 'Mivel nem állapítható meg, a „csak wifin" beállítás kézi feltöltésként viselkedik — ' +
         'a Feltöltés indítása gombbal tudod elindítani. '
       : '') +
-    'A képek a rögzítéskor az appban is megmaradnak.';
+    'A képek a rögzítéskor az appban is megmaradnak.' +
+    (kotesHibak.length ? ' HIBA: hiányzó kezelőfelületi elem — ' + kotesHibak.join(', ') : '');
 }
 
 /* ===================== indulás ===================== */
@@ -1136,6 +1163,11 @@ function elsoInditas() {
 
 async function init() {
   kotesek();
+  const vcimke = $('verzio'); if (vcimke) vcimke.textContent = VERZIO;
+  if (kotesHibak.length) {
+    toast('Hiányzó felületi elem: ' + kotesHibak.join(', ') +
+      ' — vegyes verzió lehet, nyomd meg a Teljes frissítést a beállításokban', 9000);
+  }
   await elsoInditas();
 
   userekBetolt();

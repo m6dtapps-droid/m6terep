@@ -75,6 +75,8 @@
     border-radius:10px;font-size:20px;line-height:1;color:var(--txt);
     background:rgba(255,255,255,.07);display:inline-flex;align-items:center;justify-content:center}
   #sKilep.keszen{border-color:var(--bad);color:var(--bad);background:rgba(239,83,80,.14)}
+  .verz{font-size:12px;color:var(--dim);font-weight:400;margin-left:6px;
+    font-variant-numeric:tabular-nums}
   .pill.tap{border-style:solid;padding:5px 10px;min-height:30px}
   .pill.tap:active{background:rgba(255,255,255,.14)}
   #flip{margin-left:auto;padding:5px 11px;border:1px solid var(--line);border-radius:8px;
@@ -338,7 +340,7 @@
 <div class="screen" id="scSet">
   <div class="top">
     <button id="setBack">&lsaquo; Vissza</button>
-    <h1>Beállítások</h1>
+    <h1>Beállítások <span class="verz" id="verzio"></span></h1>
   </div>
   <div class="body">
 
@@ -393,6 +395,7 @@
 
     <div class="szekcio">
       <h2>Karbantartás</h2>
+      <button class="big" id="btnFriss">Teljes frissítés — gyorsítótár törlése</button>
       <button class="big" id="btnDlAll">Összes kép újraletöltése</button>
       <button class="big" id="btnCsv2">CSV export</button>
       <button class="big vesz" id="btnWipe">Nap lezárása — lista ürítése</button>
