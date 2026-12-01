@@ -11,6 +11,9 @@
     --bg:#111317; --panel:#1b1f26; --line:#2b313b; --txt:#eef1f5; --dim:#9aa4b2;
     --ok:#3fb950; --warn:#d99a2b; --bad:#e5534b; --acc:#4c8dff;
     --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+    /* A módváltó sáv magassága: a zár és a longer mód alsó blokkja is ebből
+       számol, hogy ne tudjanak egymás alá csúszni. 8+74+10+1 = 93. */
+    --modsav-h:93px;
     --safe-r:env(safe-area-inset-right,0px);
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -48,6 +51,9 @@
      különben a "Mit rögzítesz ma?" fele a sáv alá csúszik. */
   #also{flex:0 0 auto;border-top:1px solid var(--line);background:var(--panel);
     padding:14px}
+  /* Longer módban a sáv a folyamatban van, nem fölötte lebeg, így nincs mit
+     kihagyni — a magasságot viszont itt is fixáljuk, hogy ne ugráljon. */
+  #scStart .modsav{height:auto;min-height:calc(var(--modsav-h) + var(--safe-b))}
   .lbl{font-size:11.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.9px;margin:0 0 7px 2px}
   .sor{display:flex;gap:8px}
   .sor button{flex:1;padding:11px 6px;border:1px solid var(--line);border-radius:11px;
@@ -94,6 +100,7 @@
      képernyőn viszont az élő kép fölé kell kerülnie, ott marad lebegő. */
   #scStart .modsav{position:static;flex:0 0 auto}
   .modsav{position:absolute;left:0;right:0;bottom:0;z-index:4;display:flex;gap:6px;
+    box-sizing:border-box;height:calc(var(--modsav-h) + var(--safe-b));
     padding:8px 10px calc(10px + var(--safe-b));background:rgba(10,12,16,.88);
     backdrop-filter:blur(8px);border-top:1px solid rgba(255,255,255,.08)}
   .modsav{align-items:flex-end}
@@ -121,6 +128,35 @@
   .verz{font-size:12px;color:var(--dim);font-weight:400;margin-left:6px;
     font-variant-numeric:tabular-nums}
   .pill.tap{border-style:solid;padding:5px 10px;min-height:30px}
+  /* Ellenőrzés módban látszania kell, melyik hibához fotózunk — ez a
+     felvétel legfontosabb kísérőadata, nem lehet csak egy értesítés. */
+  .ellJel{display:block;width:100%;margin-top:4px;padding:4px 8px;border-radius:8px;
+    background:#1d3a6b;border:1px solid #3a6ed0;color:#eaf1ff;font-size:12px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  /* Ellenőrzés mód */
+  #scEll{flex-direction:column}
+  .ellFej{padding:10px 14px 4px}
+  .ellHely{font-size:19px;font-weight:650;font-variant-numeric:tabular-nums;
+    display:flex;align-items:center;gap:8px}
+  #scEll .body{flex:1 1 auto;overflow-y:auto;-webkit-overflow-scrolling:touch;
+    padding:6px 12px calc(var(--modsav-h) + 14px + var(--safe-b))}
+  .hibaKartya{display:flex;align-items:center;gap:12px;width:100%;text-align:left;
+    padding:12px;margin-bottom:8px;border:1px solid var(--line);border-radius:12px;
+    background:var(--panel);color:var(--txt)}
+  .hibaKartya .tav{flex:0 0 72px;font-size:19px;font-weight:650;text-align:right;
+    font-variant-numeric:tabular-nums}
+  .hibaKartya .tav small{display:block;font-size:11px;font-weight:400;color:var(--dim)}
+  .hibaKartya .mit{flex:1 1 auto;min-width:0}
+  .hibaKartya .hol{font-size:14.5px;font-weight:600}
+  .hibaKartya .mi{font-size:12.5px;color:var(--dim);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hibaKartya .jel{flex:0 0 auto;font-size:11px;padding:3px 7px;border-radius:7px;
+    border:1px solid var(--line);color:var(--dim)}
+  .hibaKartya .jel.magas{border-color:var(--bad);color:var(--bad)}
+  .hibaKartya .jel.kozepes{border-color:var(--warn);color:var(--warn)}
+  .hibaKartya:active{background:rgba(255,255,255,.07)}
+  .hibaKartya.kozel{border-color:#3a6ed0;box-shadow:0 0 0 1px rgba(90,150,255,.3)}
   .pill.tap:active{background:rgba(255,255,255,.14)}
   #flip{margin-left:auto;padding:5px 11px;border:1px solid var(--line);border-radius:8px;
     font-size:12.5px;background:rgba(255,255,255,.06)}
@@ -129,7 +165,10 @@
     background:rgba(255,255,255,.05);font-size:12px}
   #sUtak button[aria-pressed="true"]{border-color:var(--acc);background:#16233d;color:#cfe0ff}
 
-  #shutterWrap{position:absolute;left:0;right:0;bottom:calc(72px + var(--safe-b));z-index:3;
+  /* A zár a sáv FÖLÖTT, ugyanabból a változóból számolva — korábban 72px
+     volt beírva, a sáv viszont 93, ezért belógott alá. */
+  #shutterWrap{position:absolute;left:0;right:0;z-index:3;
+    bottom:calc(var(--modsav-h) + 14px + var(--safe-b));
     padding:0 16px;display:flex;align-items:center;gap:16px}
   #shutter{width:76px;height:76px;border-radius:50%;background:#fff;border:5px solid rgba(255,255,255,.35);
     margin:0 auto;box-shadow:0 2px 16px rgba(0,0,0,.5)}
@@ -300,6 +339,7 @@
     <div id="statusMain">
       <button class="ikon" id="sLista" aria-label="Tételek"><span>&#9776;</span><b id="cnt">0</b></button>
       <span id="sUt">—</span><span id="sPk">—</span><span class="sz" id="sSz">—</span>
+      <span class="ellJel hide" id="sEllJel"></span>
       <div class="jobbra">
         <button class="ikon" id="sSet" aria-label="Beállítások">&#9881;</button>
         <button class="ikon" id="sKilep" aria-label="Kilépés">&#10005;</button>
@@ -364,6 +404,25 @@
       <button id="cancel">Mégse</button>
     </div>
   </div>
+</div>
+
+<!-- Ellenőrzés mód: a közeli nyitott hibák, hogy a helyszínen a javítás
+     fotója a MEGLÉVŐ hibához kapcsolódjon, ne új hibát hozzon létre. -->
+<div class="screen" id="scEll">
+  <div class="sarkok">
+    <button class="ikon" id="eLista" aria-label="Tételek"><span>&#9776;</span><b id="ellCnt">0</b></button>
+    <div class="jobbra">
+      <button class="ikon" id="eUjra" aria-label="Lista frissítése">&#8635;</button>
+      <button class="ikon" id="eSet" aria-label="Beállítások">&#9881;</button>
+      <button class="ikon" id="eKilep" aria-label="Kilépés">&#10005;</button>
+    </div>
+  </div>
+  <div class="ellFej">
+    <div class="ellHely"><span id="eHely">—</span> <span class="pill" id="eAcc"></span></div>
+    <p class="note" id="eAllapot">Nyitott hibák betöltése…</p>
+  </div>
+  <div class="body" id="ellBody"></div>
+  <nav class="modsav" id="modsavEll"></nav>
 </div>
 
 <div class="screen" id="scList">

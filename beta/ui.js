@@ -1,6 +1,6 @@
 /* A verzió a beállítások alján és a fejlécben is látszik. Ha kérdés, hogy
    frissült-e a telefon, ezt kell megnézni — ne a viselkedésből következtessünk. */
-const VERZIO = 'v16 béta';
+const VERZIO = 'v17 béta';
 
 /* M6 Terepi rögzítő — felület, kamera, tárolás, Drive-feltöltés.
    Saját hatókörben fut: az index.html az app.js-t is betölti, és a közös
@@ -244,6 +244,16 @@ function rajzol() {
   $('sUt').textContent = ut;
   $('sPk').textContent = pk;
   $('sSz').textContent = sz;
+  const ellJel = $('sEllJel');
+  if (ellJel) {
+    const v = (State.mod === 'ellenor') ? ELL.valasztott : null;
+    ellJel.classList.toggle('hide', !v);
+    if (v) {
+      ellJel.textContent = 'ehhez: ' + v.ut + ' ' + G.pkStr(parseInt(v.oldal, 10)) + ' ' +
+        (isFinite(v.szelveny) ? G.szelvenyStr(v.szelveny) : '') +
+        ' · ' + (v.leiras || v.tipus || '');
+    }
+  }
   $('sAcc').textContent = gpsBaj || acc;
   $('sAcc').className = gpsBaj ? (P.gpsHasznos ? 'pill warn' : 'pill bad') : '';
   $('sPkSrc').textContent = src.sz; $('sPkSrc').className = src.o;
@@ -437,6 +447,9 @@ async function ment(prio) {
     sav: State.lane || '', elemtipus: State.lane ? LANE_ELEM[State.lane] : '',
     megjegyzes: resz.megjegyzes,
     katyu_hossz_cm: resz.hossz, katyu_szelesseg_cm: resz.szel, katyu_melyseg_cm: resz.mely,
+    /* Ellenőrzés módban a felvétel egy MÁR LÉTEZŐ hibához tartozik: az
+       importáló ebből tudja, hogy nem kell új Hibak sort nyitni. */
+    hiba_id: (State.mod === 'ellenor' && ELL.valasztott) ? ELL.valasztott.id : '',
     pk_forras: pos.pkForras, pk_biztos: pos.pkBiztos ? 1 : 0,
     feltoltve: 0, hiba: '', blob,
   };
@@ -449,6 +462,14 @@ async function ment(prio) {
   if (kellLetoltes) letolt(blob, nev);
 
   reszletUrit();   // a következő felvétel ne örökölje az előző méreteit
+  if (State.mod === 'ellenor' && ELL.valasztott) {
+    /* Elengedjük a kiválasztást, és visszamegyünk a listára: enélkül a
+       következő fotó csendben ugyanahhoz a hibához kapcsolódna. */
+    ELL.valasztott = null;
+    show('scEll');
+    modsavRajzol();
+    ellRajzol();
+  }
   const osszegzes = reszletSzoveg(resz);
   toast(szTxt + ' · ' + PRIO_NEV[prio] + (osszegzes ? ' · ' + osszegzes : '') + ' mentve', 1800);
   sorFeldolgoz(false);
@@ -473,7 +494,7 @@ const CSV_FEJ = ['uuid', 'ido', 'monogram', 'hibatipus', 'ut_id', 'oldalkod', 's
   'lat', 'lon', 'pontossag_m', 'uttol_m', 'prioritas', 'kezelesimod',
   'keresztmetszeti_hely', 'elemtipus', 'pk_forras', 'pk_biztos', 'fajlnev',
   'statusz', 'hibatipus_valasztott', 'felhasznalo_id', 'megjegyzes',
-  'katyu_hossz_cm', 'katyu_szelesseg_cm', 'katyu_melyseg_cm'];
+  'katyu_hossz_cm', 'katyu_szelesseg_cm', 'katyu_melyseg_cm', 'hiba_id'];
 
 /** Egy tétel egy oszlopának értéke. A CSV-export és a Drive-feltöltés is ezt
     használja, hogy a kettő soha ne csússzon el egymástól. */
@@ -487,6 +508,7 @@ function csvErtek(t, k) {
     case 'katyu_hossz_cm': return t.katyu_hossz_cm == null ? '' : t.katyu_hossz_cm;
     case 'katyu_szelesseg_cm': return t.katyu_szelesseg_cm == null ? '' : t.katyu_szelesseg_cm;
     case 'katyu_melyseg_cm': return t.katyu_melyseg_cm == null ? '' : t.katyu_melyseg_cm;
+    case 'hiba_id': return t.hiba_id || '';
     case 'hibatipus': return t.hibatipus || '';
     case 'hibatipus_valasztott': return t.hibatipus_valasztott || '';
     case 'ut_id': return t.ut || '';
@@ -664,6 +686,132 @@ function userSelectFeltolt() {
     sel.appendChild(o);
   }
   sel.value = State.userId || '';
+}
+
+/* ===================== ellenőrzés mód =====================
+   A cél szűk és szándékosan az: a helyszínen készült javítási fotó a MÁR
+   RÖGZÍTETT hibához kapcsolódjon, ne hozzon létre új hibát. Ezért a lista
+   nem térkép, hanem távolság szerint rendezett sor — menet közben az
+   használható, és előbb is kész volt. */
+
+const ELL = { hibak: [], betoltve: 0, valasztott: null };
+const ELL_MAX_M = 1500;      // ennél távolabbit nem kínálunk fel
+const ELL_KOZEL_M = 40;      // ezen belül kiemeljük: nagy esély, hogy ez az
+const ELL_FRISS_MS = 600000; // 10 percen belül nem kérjük újra
+
+async function ellIndit() {
+  State.mod = 'ellenor';
+  napiMent();
+  show('scEll');
+  modsavRajzol();
+  ellRajzol();
+  if (!ELL.hibak.length || Date.now() - ELL.betoltve > ELL_FRISS_MS) await ellBetolt();
+}
+
+async function ellBetolt(kenyszer) {
+  if (!hidKesz()) {
+    $('eAllapot').textContent = 'A Drive-híd nincs beállítva, ezért a nyitott hibák nem kérhetők le.';
+    return;
+  }
+  if (!kenyszer && ELL.hibak.length && Date.now() - ELL.betoltve < ELL_FRISS_MS) return;
+  $('eAllapot').textContent = 'Nyitott hibák betöltése…';
+  try {
+    const j = await hid('nyitottHibak', { szakag: 'A' }, 30000);
+    ELL.hibak = j.hibak || [];
+    ELL.betoltve = Date.now();
+    $('eAllapot').textContent = ELL.hibak.length
+      ? ELL.hibak.length + ' nyitott hiba az A szakágban'
+      : 'Nincs nyitott hiba az A szakágban.';
+  } catch (e) {
+    /* Offline is használható marad azzal, ami már megvan — terepen ez
+       többet ér, mint egy üres lista és egy hibaüzenet. */
+    $('eAllapot').textContent = ELL.hibak.length
+      ? 'A lista nem frissült (' + e.message + '), a korábbi adatok látszanak.'
+      : 'Nem sikerült betölteni: ' + e.message;
+  }
+  ellRajzol();
+}
+
+/* A távolság a koordinátákból, ahol van. Szelvény szerinti becslés ott, ahol
+   a hibának nincs koordinátája — ugyanazon az úton és pályán a szelvények
+   méterben vannak, tehát a különbség jó közelítés. */
+function ellTavolsag(h) {
+  const P = G.Pos;
+  if (h.lat !== null && h.lon !== null && P.lat !== null) {
+    return G.haversine(P.lat, P.lon, h.lat, h.lon);
+  }
+  if (P.ut && h.ut === P.ut && String(h.oldal) === String(P.pk) &&
+      P.szelveny != null && isFinite(h.szelveny)) {
+    return Math.abs(h.szelveny - P.szelveny);
+  }
+  return null;
+}
+
+function ellRajzol() {
+  const P = G.Pos;
+  $('eHely').textContent = (P.ut && P.szelveny != null)
+    ? P.ut + ' ' + G.pkStr(P.pk) + ' ' + G.szelvenyStr(P.szelveny)
+    : '—';
+  const acc = $('eAcc');
+  if (P.acc === null) { acc.textContent = 'GPS keresése…'; acc.className = 'pill warn'; }
+  else if (!P.gpsHasznos) { acc.textContent = '±' + Math.round(P.acc) + ' m — pontatlan'; acc.className = 'pill bad'; }
+  else { acc.textContent = '±' + Math.round(P.acc) + ' m'; acc.className = 'pill ok'; }
+  $('ellCnt').textContent = State.tetelek.length;
+
+  const lista = ELL.hibak
+    .map(h => ({ h, t: ellTavolsag(h) }))
+    .filter(x => x.t === null || x.t <= ELL_MAX_M)
+    .sort((a, b) => (a.t === null ? 1e9 : a.t) - (b.t === null ? 1e9 : b.t))
+    .slice(0, 40);
+
+  const el = $('ellBody');
+  const sig = lista.map(x => x.h.id + ':' + (x.t === null ? 'x' : Math.round(x.t / 5))).join('|');
+  if (el.dataset.sig === sig) return;   // 1 Hz-en újraépítve a koppintás elvesznék
+  el.dataset.sig = sig;
+  el.innerHTML = '';
+  if (!lista.length) return;
+
+  for (const { h, t } of lista) {
+    const b = document.createElement('button');
+    b.className = 'hibaKartya' + (t !== null && t <= ELL_KOZEL_M ? ' kozel' : '');
+    const tav = document.createElement('div');
+    tav.className = 'tav';
+    tav.innerHTML = t === null
+      ? '—<small>ismeretlen</small>'
+      : (t < 1000 ? Math.round(t) + '<small>méter</small>'
+        : (t / 1000).toFixed(1).replace('.', ',') + '<small>km</small>');
+    const mit = document.createElement('div');
+    mit.className = 'mit';
+    const hol = document.createElement('div');
+    hol.className = 'hol';
+    hol.textContent = h.ut + ' ' + G.pkStr(parseInt(h.oldal, 10)) + ' ' +
+      (isFinite(h.szelveny) ? G.szelvenyStr(h.szelveny) : '—');
+    const mi = document.createElement('div');
+    mi.className = 'mi';
+    mi.textContent = (h.leiras || h.tipus || 'hiba') + (h.kezeles ? ' · ' + h.kezeles : '');
+    mit.appendChild(hol); mit.appendChild(mi);
+    const jel = document.createElement('div');
+    jel.className = 'jel ' + (h.prio || '').toLowerCase();
+    jel.textContent = h.prio || '—';
+    b.appendChild(tav); b.appendChild(mit); b.appendChild(jel);
+    b.onclick = () => ellValaszt(h);
+    el.appendChild(b);
+  }
+}
+
+/* A kiválasztott hibához a gyors fotó mód kameráját használjuk, de a felvétel
+   nem új hibát hoz létre: a kész sor a meglévő Hiba_ID-re hivatkozik. */
+async function ellValaszt(h) {
+  ELL.valasztott = h;
+  State.mod = 'ellenor';
+  napiMent();
+  show('scCap');
+  modsavRajzol();
+  if (!State.stream) await startCam();
+  rajzol();
+  toast('Kiválasztva: ' + h.ut + ' ' + G.pkStr(parseInt(h.oldal, 10)) + ' ' +
+    (isFinite(h.szelveny) ? G.szelvenyStr(h.szelveny) : '') +
+    ' — a fotó ehhez a hibához kerül', 5000);
 }
 
 /* ===================== részletek a felvételhez =====================
@@ -896,10 +1044,21 @@ const PIKT = {
 const MODOK = [
   { id: 'gyors', nev: 'gyors fotó mód', keszen: true },
   { id: 'longer', nev: 'longer mód', keszen: true },
-  { id: 'ellenor', nev: 'ellenőrzés mód', keszen: false },
+  { id: 'ellenor', nev: 'ellenőrzés mód', keszen: true },
 ];
 
+/* A látható képernyő dönt, nem a tárolt érték. Eddig a tárolt State.mod
+   döntött, és ha a kettő eltért — mert a kilépés nem zárta be az appot, vagy
+   a kamera nem indult el —, a sáv a gyors fotót jelölte aktívnak a longer
+   képernyőn, és az aktív gombra koppintás nem tett semmit. */
 function modAktualis() {
+  const ell = $('scEll');
+  if (ell && ell.classList.contains('on')) return 'ellenor';
+  const cap = $('scCap');
+  if (cap && cap.classList.contains('on')) return State.mod === 'ellenor' ? 'ellenor' : 'gyors';
+  const st = $('scStart');
+  if (st && st.classList.contains('on')) return 'longer';
+  // lista vagy beállítások: ott nem látszik a sáv, a tárolt mód dönt
   return State.mod === 'gyors' ? 'gyors' : (State.mod === 'ellenor' ? 'ellenor' : 'longer');
 }
 
@@ -907,7 +1066,7 @@ function modAktualis() {
    sorrendet megtartva, hogy a gombok ne ugráljanak váltáskor. */
 function modsavRajzol() {
   const most = modAktualis();
-  for (const hova of ['modsavStart', 'modsavCap']) {
+  for (const hova of ['modsavStart', 'modsavCap', 'modsavEll']) {
     const el = $(hova);
     if (!el) continue;
     const sig = most;
@@ -929,8 +1088,10 @@ function modsavRajzol() {
 function modValt(id) {
   const m = MODOK.find(x => x.id === id);
   if (!m || !m.keszen) { toast('Az ellenőrzés mód még nem készült el', 2500); return; }
-  if (id === modAktualis()) return;
+  /* Nincs "már ott vagyunk" kilépés: a váltás ismételhető, és ha az állapot
+     valamiért mégis elcsúszott, az első koppintás helyre is teszi. */
   if (id === 'longer') { State.mod = null; napiMent(); show('scStart'); rajzol(); modsavRajzol(); return; }
+  if (id === 'ellenor') { ellIndit(); return; }
   modIndit(id);
 }
 
@@ -1017,6 +1178,10 @@ function kotesek() {
   }
 
   // lista és szerkesztés
+  kot('eLista', () => { rajzolLista(); show('scList'); });
+  kot('eSet', () => show('scSet'));
+  kot('eKilep', () => kilepes($('eKilep')));
+  kot('eUjra', () => ellBetolt(true));
   kot('reszletNyit', reszletNyitZar);
   kot('listBack', () => show(State.mod ? 'scCap' : 'scStart'));
   $('exportCsv').onclick = csvExport;
@@ -1260,8 +1425,9 @@ async function init() {
   startGps();
 
   // ha ma már dolgozott vele, ugyanabban a módban indulunk
-  if (volt && State.mod === 'gyors') { show('scCap'); await startCam(); }
-  else { show('scStart'); }
+  if (volt && State.mod === 'ellenor') { ellIndit(); }
+  else if (volt && State.mod === 'gyors') { show('scCap'); await startCam(); }
+  else { State.mod = null; napiMent(); show('scStart'); }   // a tárolt érték is kövesse a képernyőt
 
   lencsekFelder();
   diagFrissit();

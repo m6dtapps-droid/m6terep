@@ -1,0 +1,10 @@
+# A projekt LF sorvégeket használ, és a GitHub Pages is így szolgálja ki.
+# Enélkül a Windows-os git CRLF-re váltja a kivett fájlokat, amitől minden
+# sor módosítottnak látszik a következő klónozás után, és a fájlméretek sem
+# egyeznek azzal, amit ellenőrizni szoktunk.
+* text=auto eol=lf
+
+# Bináris, soha nem konvertálható
+*.jpg binary
+*.png binary
+*.svg text eol=lf
