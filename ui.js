@@ -1,6 +1,6 @@
 /* A verzió a beállítások alján és a fejlécben is látszik. Ha kérdés, hogy
    frissült-e a telefon, ezt kell megnézni — ne a viselkedésből következtessünk. */
-const VERZIO = 'v18';
+const VERZIO = 'v19';
 
 /* M6 Terepi rögzítő — felület, kamera, tárolás, Drive-feltöltés.
    Saját hatókörben fut: az index.html az app.js-t is betölti, és a közös
@@ -737,7 +737,7 @@ function userSelectFeltolt() {
    nem térkép, hanem távolság szerint rendezett sor — menet közben az
    használható, és előbb is kész volt. */
 
-const ELL = { hibak: [], betoltve: 0, valasztott: null };
+const ELL = { hibak: [], betoltve: 0, valasztott: null, mindet: false };
 const ELL_MAX_M = 1500;      // ennél távolabbit nem kínálunk fel
 const ELL_KOZEL_M = 40;      // ezen belül kiemeljük: nagy esély, hogy ez az
 const ELL_FRISS_MS = 600000; // 10 percen belül nem kérjük újra
@@ -801,14 +801,26 @@ function ellRajzol() {
   else { acc.textContent = '±' + Math.round(P.acc) + ' m'; acc.className = 'pill ok'; }
   $('ellCnt').textContent = State.tetelek.length;
 
-  const lista = ELL.hibak
+  const mind = ELL.hibak
     .map(h => ({ h, t: ellTavolsag(h) }))
-    .filter(x => x.t === null || x.t <= ELL_MAX_M)
-    .sort((a, b) => (a.t === null ? 1e9 : a.t) - (b.t === null ? 1e9 : b.t))
-    .slice(0, 40);
+    .sort((a, b) => (a.t === null ? 1e9 : a.t) - (b.t === null ? 1e9 : b.t));
+  const kozeli = mind.filter(x => x.t === null || x.t <= ELL_MAX_M);
+  /* Irodából minden hiba messze van, és a szűrt lista üres — az viszont úgy
+     néz ki, mintha nem működne. Ilyenkor mutassuk mind, és írjuk meg, miért. */
+  const mindet = ELL.mindet || !kozeli.length;
+  const lista = (mindet ? mind : kozeli).slice(0, 40);
+  if (ELL.hibak.length) {
+    $('eAllapot').textContent = mindet
+      ? (kozeli.length
+        ? ELL.hibak.length + ' nyitott hiba · mind látszik, távolság szerint'
+        : ELL.hibak.length + ' nyitott hiba · egyik sem ' + (ELL_MAX_M / 1000) +
+          ' km-en belül, ezért mind látszik')
+      : kozeli.length + ' hiba a környéken · ' + ELL.hibak.length + ' összesen';
+  }
 
   const el = $('ellBody');
-  const sig = lista.map(x => x.h.id + ':' + (x.t === null ? 'x' : Math.round(x.t / 5))).join('|');
+  const sig = (mindet ? 'M' : 'K') +
+    lista.map(x => x.h.id + ':' + (x.t === null ? 'x' : Math.round(x.t / 5))).join('|');
   if (el.dataset.sig === sig) return;   // 1 Hz-en újraépítve a koppintás elvesznék
   el.dataset.sig = sig;
   el.innerHTML = '';
@@ -1232,6 +1244,11 @@ function kotesek() {
   kot('eSet', () => show('scSet'));
   kot('eKilep', () => kilepes($('eKilep')));
   kot('eUjra', () => ellBetolt(true));
+  kot('eMind', () => {
+    ELL.mindet = !ELL.mindet;
+    $('eMind').textContent = ELL.mindet ? 'közeli' : 'mind';
+    ellRajzol();
+  });
   kot('reszletNyit', reszletNyitZar);
   kot('listBack', () => show(State.mod ? 'scCap' : 'scStart'));
   $('exportCsv').onclick = csvExport;
@@ -1298,8 +1315,17 @@ function kotesek() {
     try {
       const j = await hid('teszt', {}, 25000);
       if (j.ok !== false && (j.staging || j.kepek)) {
+        /* Az adatbázis külön szerepel: az ellenőrzés mód és a készre jelentés
+           ezen múlik, a fotófeltöltés viszont nem — tehát a kettő állapotát
+           nem szabad egy üzenetbe mosni. */
+        const adat = j.adatbazis
+          ? '  ·  adatbázis: ' + j.adatbazis
+          : (j.adatbazis_hiba
+            ? '  ·  ADATBÁZIS NEM ÉRHETŐ EL — az ellenőrzés mód nem fog menni (' +
+              j.adatbazis_hiba + ')'
+            : '  ·  adatbázis: nem válaszolt (régebbi Code.gs?)');
         toast('Drive-híd rendben ✓  staging: ' + j.staging + '  ·  képek: ' + j.kepek +
-          '  ·  naplóban ' + j.naplo_sorok + ' sor', 7000);
+          '  ·  naplóban ' + j.naplo_sorok + ' sor' + adat, 10000);
       } else if (j.ok === false) {
         toast('Hiba: ' + [j.staging_hiba, j.kepek_hiba, j.naplo_hiba].filter(Boolean).join(' / '), 8000);
       } else {

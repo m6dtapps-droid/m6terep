@@ -67,6 +67,7 @@
   table{width:100%;border-collapse:collapse;font-size:12.5px}
   td,th{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left}
   th{color:var(--dim);font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.7px}
+  .verz{font-size:13px;color:var(--dim);font-weight:400;margin-left:8px}
   .kFej{display:flex;align-items:center;gap:12px}
   .kFej h3{margin:0;flex:1 1 auto}
   details summary{cursor:pointer;color:var(--dim);font-size:13.5px;
@@ -90,7 +91,7 @@
 <body>
 <div class="wrap">
 
-<h1>TolnAPP importáló</h1>
+<h1>TolnAPP importáló <span class="verz">v18</span></h1>
 <div class="sub">A terepi appból kapott CSV-ből és fotókból beilleszthető táblázatsorokat,
 valamint a Drive-ba másolható, átnevezett képeket készít. A képek és az adatok
 a böngésződben dolgozódnak fel; a Drive felé csak a híd kommunikál.</div>
@@ -305,9 +306,12 @@ a böngésződben dolgozódnak fel; a Drive felé csak a híd kommunikál.</div>
 
 </div>
 
-<script src="data.js"></script>
-<script src="app.js"></script>
-<script src="import.js"></script>
+<!-- A verzió a hivatkozásokban is szerepel. Enélkül a böngésző saját
+     gyorsítótára friss import.html-t régi import.js-szel párosíthat: a lapon
+     ott vannak az új elemek, de nem tölti fel őket semmi. -->
+<script src="data.js?v=v18"></script>
+<script src="app.js?v=v18"></script>
+<script src="import.js?v=v18"></script>
 <script>
 /* A telepíthetőséghez a Chrome olyan service workert kér, ami ezt a lapot is
    kezeli. A terepi app sw.js-e ugyanebben a hatókörben van, és az importáló
