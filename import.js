@@ -167,6 +167,7 @@ function csoportRajzol() {
   $('cCsop').classList.toggle('hide', !S.mind.length);
   for (const c of cs) {
     const kesz = c.tetelek.filter(t => t.hiba_id).length;
+    const visszahozva = c.tetelek.filter(t => t.naploAllapot === 'elvetve').length;
     const d = document.createElement('div');
     d.className = 'csop';
     const db = document.createElement('div');
@@ -175,7 +176,9 @@ function csoportRajzol() {
     const ki = document.createElement('div');
     ki.className = 'ki';
     ki.innerHTML = '<b>' + (c.userId ? c.mono : c.mono + ' — nincs azonosító') + '</b>' +
-      '<div>' + c.nap + (kesz ? ' · ebből ' + kesz + ' készre jelentés' : '') + '</div>';
+      '<div>' + c.nap + (kesz ? ' · ebből ' + kesz + ' készre jelentés' : '') +
+      (visszahozva ? ' · <span style="color:var(--warn)">' + visszahozva +
+        ' korábban elvetve</span>' : '') + '</div>';
     const b = document.createElement('button');
     b.className = 'btn';
     b.textContent = 'Átnézés indítása';
@@ -389,7 +392,9 @@ $('bDrive').onclick = async () => {
   $('bDrive').disabled = true;
   $('bDrive').textContent = 'Betöltés…';
   try {
-    const j = await hid('lista', {});
+    /* Az elvetettek is kérhetők: az "Elvetés" a naplóban végleges döntés, és
+       ha valaki átugrásnak szánta, különben nem tudja visszahozni őket. */
+    const j = await hid('lista', { mindet: $('fElvetett').checked });
     S.items = j.tetelek.map(r => ({
       uuid: r.uuid, ido: r.ido, mono: r.monogram || S.mono,
       ut: r.ut_id, oldal: r.oldalkod === '' ? null : parseInt(r.oldalkod, 10),
@@ -398,6 +403,7 @@ $('bDrive').onclick = async () => {
       prio: r.prioritas || 'KOZEPES', sav: r.keresztmetszeti_hely || '',
       pkBiztos: String(r.pk_biztos) === '1', pkForras: r.pk_forras || '',
       fajlnev: r.fajlnev, fileId: r.file_id, sor: parseInt(r._sor, 10),
+      naploAllapot: r.allapot || 'uj',
       tipus: r.hibatipus_valasztott || r.hibatipus || 'BUR_KATYU',
       statusz: r.statusz || 'NYITOTT',
       felhasznaloId: r.felhasznalo_id || '',
@@ -407,12 +413,18 @@ $('bDrive').onclick = async () => {
       katyu_melyseg_cm: r.katyu_melyseg_cm,
       hiba_id: (r.hiba_id || '').trim(),
       dontes: null, hibaId: null,
-    }));
+    }))
+      /* A kész és a törölt tételeket akkor sem hozzuk vissza, ha mindet
+         kértünk: azokkal már történt valami. Csak az `uj` és az `elvetve`
+         van még nyitva döntésre. */
+      .filter(it => it.naploAllapot === 'uj' || it.naploAllapot === 'elvetve');
     S.driveMod = true;
     if (S.items.length && S.items[0].mono) { S.mono = S.items[0].mono; $('fMono').value = S.mono; }
     tryEnable();
     if (!S.items.length) allapot('A Drive-híd válaszolt, de nincs feldolgozatlan tétel. ' +
-      '(Amit már korábban véglegesítettél, az nem jön elő újra.)', 'ok');
+      ($('fElvetett').checked
+        ? '(A kész és a törölt tételek nem jönnek elő újra.)'
+        : '(Az elvetetteket a jelölővel lehet visszahozni.)'), 'ok');
   } catch (e) {
     allapot('Nem sikerült: ' + (e.message || e), 'hiba');
   } finally {
@@ -446,8 +458,7 @@ $('bStart').onclick = () => atnezesIndit(S.mind, null);
 
 let objUrl = null;
 function mutat() {
-  while (S.i < S.items.length &&
-    (S.items[S.i].dontes === 'skip' || S.items[S.i].dontes === 'torles')) S.i++;
+  while (S.i < S.items.length && ['skip', 'torles', 'later'].includes(S.items[S.i].dontes)) S.i++;
   if (S.i >= S.items.length) return kesz();
   const it = S.items[S.i];
 
@@ -528,6 +539,12 @@ $('bBack').onclick = () => { if (S.i > 0) { S.i--; S.items[S.i].dontes = null; m
    egy félrekattintás még visszavehető az Előző gombbal. */
 $('bTorol').onclick = () => rogzit('torles', null);
 
+/* Később: ez a gomb hiányzott, és az "Elvetés" töltötte be a helyét — csak az
+   véglegesen elvetettnek jelöli a tételt a naplóban, tehát többé nem jön elő.
+   Ez itt semmit nem ír: a tétel `uj` marad, és a következő betöltésnél újra
+   előkerül. */
+$('bLater').onclick = () => rogzit('later', null);
+
 $('bTorles').onclick = async () => {
   if (!out.torles.length) return;
   const nevek = out.torles.map(t => t.fajlnev).join('\n');
@@ -541,6 +558,8 @@ $('bTorles').onclick = async () => {
     allapot(jo + ' kép a kukába került' +
       (jo < out.torles.length ? ', ' + (out.torles.length - jo) + ' nem sikerült' : '') + '.',
       jo === out.torles.length ? 'ok' : 'hiba');
+    /* Ha nem mind sikerült, lehessen újra próbálni. */
+    if (jo < out.torles.length) $('bTorles').disabled = false;
   } catch (e) {
     allapot('Törlés nem sikerült: ' + e.message, 'hiba');
     $('bTorles').disabled = false;
@@ -557,6 +576,8 @@ document.addEventListener('keydown', e => {
   /* A T a törlés, de csak megjelölésre — a tényleges törlés a végén,
      megerősítéssel. Egy félreütés az Előző gombbal visszavehető. */
   else if (e.key === 't' || e.key === 'T') { e.preventDefault(); rogzit('torles'); }
+  /* Később: semmit nem naplóz, a tétel a következő átnézésre marad. */
+  else if (e.key === ' ' || e.key === 'k' || e.key === 'K') { e.preventDefault(); rogzit('later'); }
   else if (e.key === 'ArrowLeft') { e.preventDefault(); $('bBack').click(); }
   else if (e.key === '1') { $('ePrio').value = 'ALACSONY'; }
   else if (e.key === '2') { $('ePrio').value = 'KOZEPES'; }
@@ -706,11 +727,26 @@ function kesz() {
 
   $('cRev').classList.add('hide');
   $('cOut').classList.remove('hide');
+  /* A műveleti gombok minden csoportnál induljanak újra. Egy sikeres
+     áthelyezés vagy törlés után eddig letiltva maradtak, mert csak hiba
+     esetén engedélyeztük őket újra — és így a második feltöltő anyagán
+     használhatatlanok voltak. */
+  for (const id of ['bMove', 'bTorles', 'bKeszProba', 'bDl']) {
+    const e = $(id);
+    if (e) e.disabled = false;
+  }
+  /* A feliratot is vissza: az "Áthelyezve ✓" az előző csoportra szólt.
+     A darabszám a saját elemében marad, azt lentebb töltjük ki. */
+  $('bMove').innerHTML = 'Áthelyezés most (<span id="mvCnt">0</span> kép)';
+  $('mvStat').textContent = '';
   const uj = out.hibak.length, kapcs = out.fotok.length - uj;
   const elvetve = S.items.filter(it => it.dontes === 'skip').length;
+  const kesobb = S.items.filter(it => it.dontes === 'later').length;
   $('torlesCnt').textContent = out.torles.length;
   $('bTorles').classList.toggle('hide', !out.torles.length);
-  $('outSum').textContent = uj + ' új hiba, ' + kapcs + ' meglévőhöz kapcsolva, ' + elvetve + ' elvetve';
+  $('outSum').textContent = uj + ' új hiba, ' + kapcs + ' meglévőhöz kapcsolva, ' +
+    elvetve + ' elvetve' + (out.torles.length ? ', ' + out.torles.length + ' törlésre jelölve' : '') +
+    (kesobb ? ', ' + kesobb + ' későbbre hagyva' : '');
   const nincsId = [...new Set(keptek.filter(it => !userId(it)).map(it => it.mono))];
   if (nincsId.length) {
     $('outSum').insertAdjacentHTML('afterend',
