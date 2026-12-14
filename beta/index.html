@@ -728,9 +728,13 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="data.js"></script>
-<script src="app.js"></script>
-<script src="terkep.js"></script>
-<script src="ui.js"></script>
+<!-- A verzió a hivatkozásokban is szerepel. Enélkül a böngésző saját
+     gyorsítótára friss index.html-t régi ui.js-szel párosíthat: a lapon ott
+     vannak az új elemek, de a régi kód nem tud róluk. Ez már kétszer
+     megtörtént, ezért a VER jelölőt a verzió beépítésekor cseréljük ki. -->
+<script src="data.js?v=v24"></script>
+<script src="app.js?v=v24"></script>
+<script src="terkep.js?v=v24"></script>
+<script src="ui.js?v=v24"></script>
 </body>
 </html>
