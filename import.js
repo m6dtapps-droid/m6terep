@@ -9,6 +9,33 @@ const G = window.TerepGeo;
 G.decodeData(window.SZELVENY_DATA);
 const $ = id => document.getElementById(id);
 
+/* Téma: ugyanaz a logika, mint az appban — a telefon/gép beállítása szerint,
+   vagy fixen. Asztali gépen a világos a gyakoribb igény, ezért itt a
+   rendszerbeállítás az alap, nem a sötét. */
+function temaAllit(valasztas) {
+  const t = valasztas || localStorage.getItem('impTema') || 'rendszer';
+  localStorage.setItem('impTema', t);
+  const sotetE = t === 'rendszer'
+    ? !(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches)
+    : t === 'sotet';
+  document.body.dataset.tema = sotetE ? 'sotet' : 'vilagos';
+  const g = $('bTema');
+  if (g) {
+    g.innerHTML = sotetE ? '&#9728;' : '&#9790;';
+    g.title = sotetE ? 'Váltás világosra' : 'Váltás sötétre';
+  }
+}
+temaAllit();
+if (window.matchMedia) {
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+    if ((localStorage.getItem('impTema') || 'rendszer') === 'rendszer') temaAllit('rendszer');
+  });
+}
+if ($('bTema')) {
+  $('bTema').onclick = () =>
+    temaAllit(document.body.dataset.tema === 'sotet' ? 'vilagos' : 'sotet');
+}
+
 /* A Google Sheet lapjainak pontos oszlopsorrendje. Ha a táblába új oszlop kerül,
    ezt a két listát kell hozzáigazítani, különben elcsúszik a beillesztés. */
 const HIBAK_COLS = ['Hiba_ID', 'HibaSzam', 'HibaSzamVegleges', 'HibaSzamVeglegesitesIdeje',
@@ -731,7 +758,14 @@ function kesz() {
      áthelyezés vagy törlés után eddig letiltva maradtak, mert csak hiba
      esetén engedélyeztük őket újra — és így a második feltöltő anyagán
      használhatatlanok voltak. */
-  for (const id of ['bMove', 'bTorles', 'bKeszProba', 'bDl']) {
+  const sorDb = out.hibak.length + out.megfigyelesek.length +
+    out.reszletek.length + out.fotok.length;
+  $('cIras').classList.toggle('hide', !sorDb || !S.driveMod);
+  $('iSorDb').textContent = sorDb;
+  $('iAllapot').textContent = '';
+  $('bIr').disabled = true;
+  irasListaRajzol([]);
+  for (const id of ['bMove', 'bTorles', 'bKeszProba', 'bDl', 'bIrProba']) {
     const e = $(id);
     if (e) e.disabled = false;
   }
@@ -775,6 +809,82 @@ function kesz() {
   $('tReszl').value = tsv(RESZL_COLS, out.reszletek);
   $('tFotok').value = tsv(FOTOK_COLS, out.fotok);
 }
+
+/* ===================== közvetlen beírás =====================
+   A vágólapos út megmarad, mert ez a híd nélkül is működik — de ha a híd
+   megy, ez négy lapra, egy lépésben, elcsúszás nélkül ír. A sorokat a
+   tsv()-vel megegyező sorrendben, tömbként küldjük, és a fejlécet is elküldjük
+   ellenőrzésre: ha a táblán változott egy oszlop, inkább ne írjon semmit. */
+
+function sorokTomb(cols, objs) {
+  return objs.map(o => cols.map(c => {
+    const v = o[c];
+    return v === undefined || v === null ? '' : v;
+  }));
+}
+
+function irasCsomagok() {
+  const cs = [];
+  if (out.hibak.length) cs.push({ lap: 'Hibak', fejlec: HIBAK_COLS, sorok: sorokTomb(HIBAK_COLS, out.hibak) });
+  if (out.megfigyelesek.length) cs.push({ lap: 'HibaMegfigyelesek', fejlec: MEGF_COLS, sorok: sorokTomb(MEGF_COLS, out.megfigyelesek) });
+  if (out.reszletek.length) cs.push({ lap: 'BurkolatMegfigyelesReszletek', fejlec: RESZL_COLS, sorok: sorokTomb(RESZL_COLS, out.reszletek) });
+  if (out.fotok.length) cs.push({ lap: 'Fotok', fejlec: FOTOK_COLS, sorok: sorokTomb(FOTOK_COLS, out.fotok) });
+  return cs;
+}
+
+function irasListaRajzol(eredmeny) {
+  const el = $('iLista');
+  el.innerHTML = '';
+  for (const e of eredmeny) {
+    const d = document.createElement('div');
+    if (e.hiba) {
+      d.innerHTML = '<code>' + e.lap + '</code><span class="baj">' + e.hiba + '</span>';
+    } else {
+      d.innerHTML = '<code>' + e.lap + '</code>' +
+        '<span class="jo">' + e.beirando + ' sor a ' + e.elso_ures_sor + '. sorba</span>' +
+        (e.mar_bent ? '<span class="baj">' + e.mar_bent.length + ' már bent</span>' : '');
+    }
+    el.appendChild(d);
+  }
+}
+
+async function iras(proba) {
+  const cs = irasCsomagok();
+  if (!cs.length) return;
+  const gomb = proba ? $('bIrProba') : $('bIr');
+  gomb.disabled = true;
+  $('iAllapot').textContent = proba ? 'Ellenőrzés…' : 'Beírás…';
+  try {
+    const j = await hid('sorokIr', { csomagok: cs, proba: proba }, 90000);
+    irasListaRajzol(j.eredmeny || []);
+    if (j.ok === false) {
+      /* Fejléceltérés: ez nem apró hiba, ezért nem engedünk írni, és
+         megmondjuk, mi a következő lépés. */
+      $('iAllapot').innerHTML = '<b style="color:var(--bad)">' + j.hiba + '</b> — ' +
+        'a táblában megváltozott egy oszlop. A beírás nem indítható; ' +
+        'használd a vágólapos blokkokat, és szólj, hogy a kódot hozzáigazítsam.';
+      $('bIr').disabled = true;
+      return;
+    }
+    const ossz = (j.eredmeny || []).reduce((a, e) => a + (e.beirando || 0), 0);
+    if (proba) {
+      $('iAllapot').textContent = ossz
+        ? ossz + ' sor írható be. Nézd át a listát, és ha rendben, indítsd.'
+        : 'Nincs beírandó sor — minden azonosító már bent van a táblákban.';
+      $('bIr').disabled = !ossz;
+    } else {
+      $('iAllapot').textContent = ossz + ' sor beírva. A TolnAPP-ban már látszódnia kell.';
+      $('bIr').disabled = true;
+      $('bIrProba').disabled = false;
+    }
+  } catch (e) {
+    $('iAllapot').textContent = 'Nem sikerült: ' + e.message;
+    gomb.disabled = false;
+  }
+}
+
+$('bIrProba').onclick = () => iras(true);
+$('bIr').onclick = () => iras(false);
 
 /* A készre jelentés két lépésben: előbb proba módban megkérdezzük a hidat,
    mit módosítana, és csak ha a felhasználó látta, akkor írunk. Ez az egyetlen

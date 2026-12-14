@@ -1,6 +1,6 @@
 /* A verzió a beállítások alján és a fejlécben is látszik. Ha kérdés, hogy
    frissült-e a telefon, ezt kell megnézni — ne a viselkedésből következtessünk. */
-const VERZIO = 'v18 béta';
+const VERZIO = 'v23 béta';
 
 /* M6 Terepi rögzítő — felület, kamera, tárolás, Drive-feltöltés.
    Saját hatókörben fut: az index.html az app.js-t is betölti, és a közös
@@ -32,6 +32,11 @@ const TIPUS_NEV = {
 const PRIO_NEV = { ALACSONY: 'alacsony', KOZEPES: 'közepes', MAGAS: 'magas', LEZART: 'lezárt' };
 const PRIO_KEZ = { ALACSONY: 'MONITORING', KOZEPES: '', MAGAS: 'JAVITANDO', LEZART: '' };
 const LANE_NEV = { ELOZO_SAV: 'előző sáv', HALADO_SAV: 'haladó sáv', LEALLO_SAV: 'leálló sáv' };
+/* A táblában nagybetűs, ékezet nélküli kódok vannak; a felületen magyarul
+   olvasható alakban mutatjuk. Ismeretlen kódnál marad az eredeti, hogy ne
+   tűnjön el egy olyan érték, amiről még nem tudunk. */
+const KEZ_NEV = { MONITORING: 'monitoring', JAVITANDO: 'javítandó' };
+const nev = (map, kod) => (kod ? (map[kod] || kod.toLowerCase()) : '');
 const LANE_ELEM = { ELOZO_SAV: 'A-1', HALADO_SAV: 'A-2', LEALLO_SAV: 'A-3' };
 
 const ma = () => new Date().toISOString().slice(0, 10);
@@ -55,6 +60,30 @@ const State = {
   stream: null,
   szerkesztett: null,
 };
+
+/* ===================== téma =====================
+   Három állapot: a telefon beállítása szerint, vagy fixen sötét/világos.
+   A "rendszer" nem egyszeri olvasás: ha a telefon menet közben vált (például
+   napnyugtakor automatikusan), a felület is vált vele. */
+
+function temaAllit(valasztas) {
+  const t = valasztas || localStorage.getItem('tema') || 'rendszer';
+  localStorage.setItem('tema', t);
+  const sotetE = t === 'rendszer'
+    ? !(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches)
+    : t === 'sotet';
+  document.body.dataset.tema = sotetE ? 'sotet' : 'vilagos';
+  const m = document.querySelector('meta[name="theme-color"]');
+  if (m) m.setAttribute('content', sotetE ? '#111317' : '#f3f5f8');
+  const sel = $('fTema');
+  if (sel && sel.value !== t) sel.value = t;
+}
+
+if (window.matchMedia) {
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+    if ((localStorage.getItem('tema') || 'rendszer') === 'rendszer') temaAllit('rendszer');
+  });
+}
 
 /* A napi állapot: ha ma már dolgozott vele, ugyanabban a módban indul. */
 function napiBetolt() {
@@ -244,6 +273,11 @@ function rajzol() {
   $('sUt').textContent = ut;
   $('sPk').textContent = pk;
   $('sSz').textContent = sz;
+  /* A vissza gomb csak ellenőrzés módban kell: ott a fotózás egy kiválasztott
+     hibához tartozik, és ki kell tudni lépni belőle felvétel nélkül. Gyors
+     fotó módban a módsáv a kiút, ott egy vissza gomb csak zavar. */
+  const vissza = $('sVissza');
+  if (vissza) vissza.classList.toggle('hide', State.mod !== 'ellenor');
   const ellJel = $('sEllJel');
   if (ellJel) {
     const v = (State.mod === 'ellenor') ? ELL.valasztott : null;
@@ -463,12 +497,14 @@ async function ment(prio) {
 
   reszletUrit();   // a következő felvétel ne örökölje az előző méreteit
   if (State.mod === 'ellenor' && ELL.valasztott) {
-    /* Elengedjük a kiválasztást, és visszamegyünk a listára: enélkül a
-       következő fotó csendben ugyanahhoz a hibához kapcsolódna. */
+    /* Elengedjük a kiválasztást: enélkül a következő fotó csendben ugyanahhoz
+       a hibához kapcsolódna. A hiba lapjára térünk vissza, nem a listára —
+       ott látszik, hogy a munka megtörtént, és onnan lehet továbbmenni. */
+    const volt = ELL.valasztott;
     ELL.valasztott = null;
-    show('scEll');
+    if (HIBA.h && HIBA.h.id === volt.id) { show('scHiba'); hibaRajzol(); }
+    else { show('scEll'); ellRajzol(); }
     modsavRajzol();
-    ellRajzol();
   }
   const osszegzes = reszletSzoveg(resz);
   toast(szTxt + ' · ' + PRIO_NEV[prio] + (osszegzes ? ' · ' + osszegzes : '') + ' mentve', 1800);
@@ -737,7 +773,9 @@ function userSelectFeltolt() {
    nem térkép, hanem távolság szerint rendezett sor — menet közben az
    használható, és előbb is kész volt. */
 
-const ELL = { hibak: [], betoltve: 0, valasztott: null };
+const ELL = { hibak: [], betoltve: 0, valasztott: null, mindet: false,
+  terkep: false, latoszog: 1200, pontok: [] };
+let belyegKesobb = null;
 const ELL_MAX_M = 1500;      // ennél távolabbit nem kínálunk fel
 const ELL_KOZEL_M = 40;      // ezen belül kiemeljük: nagy esély, hogy ez az
 const ELL_FRISS_MS = 600000; // 10 percen belül nem kérjük újra
@@ -801,21 +839,40 @@ function ellRajzol() {
   else { acc.textContent = '±' + Math.round(P.acc) + ' m'; acc.className = 'pill ok'; }
   $('ellCnt').textContent = State.tetelek.length;
 
-  const lista = ELL.hibak
+  const mind = ELL.hibak
     .map(h => ({ h, t: ellTavolsag(h) }))
-    .filter(x => x.t === null || x.t <= ELL_MAX_M)
-    .sort((a, b) => (a.t === null ? 1e9 : a.t) - (b.t === null ? 1e9 : b.t))
-    .slice(0, 40);
+    .sort((a, b) => (a.t === null ? 1e9 : a.t) - (b.t === null ? 1e9 : b.t));
+  const kozeli = mind.filter(x => x.t === null || x.t <= ELL_MAX_M);
+  /* Irodából minden hiba messze van, és a szűrt lista üres — az viszont úgy
+     néz ki, mintha nem működne. Ilyenkor mutassuk mind, és írjuk meg, miért. */
+  const mindet = ELL.mindet || !kozeli.length;
+  const lista = (mindet ? mind : kozeli).slice(0, 40);
+  if (ELL.hibak.length) {
+    $('eAllapot').textContent = mindet
+      ? (kozeli.length
+        ? ELL.hibak.length + ' nyitott hiba · mind látszik, távolság szerint'
+        : ELL.hibak.length + ' nyitott hiba · egyik sem ' + (ELL_MAX_M / 1000) +
+          ' km-en belül, ezért mind látszik')
+      : kozeli.length + ' hiba a környéken · ' + ELL.hibak.length + ' összesen';
+  }
+
+  /* Térképnézetben ugyanez a halmaz látszik, csak másképp. A lista
+     kirajzolását ilyenkor is elvégezzük — olcsó, és a visszaváltás azonnali. */
+  $('ellBody').classList.toggle('hide', ELL.terkep);
+  $('ellTerkepHely').classList.toggle('hide', !ELL.terkep);
+  if (ELL.terkep) ellTerkepRajzol(lista);
 
   const el = $('ellBody');
-  const sig = lista.map(x => x.h.id + ':' + (x.t === null ? 'x' : Math.round(x.t / 5))).join('|');
+  const sig = (mindet ? 'M' : 'K') +
+    lista.map(x => x.h.id + ':' + (x.t === null ? 'x' : Math.round(x.t / 5))).join('|');
   if (el.dataset.sig === sig) return;   // 1 Hz-en újraépítve a koppintás elvesznék
   el.dataset.sig = sig;
   el.innerHTML = '';
   if (!lista.length) return;
 
+  belyegKesobb = lista;
   for (const { h, t } of lista) {
-    const b = document.createElement('button');
+    const b = document.createElement('div');
     b.className = 'hibaKartya' + (t !== null && t <= ELL_KOZEL_M ? ' kozel' : '');
     const tav = document.createElement('div');
     tav.className = 'tav';
@@ -831,15 +888,260 @@ function ellRajzol() {
       (isFinite(h.szelveny) ? G.szelvenyStr(h.szelveny) : '—');
     const mi = document.createElement('div');
     mi.className = 'mi';
-    mi.textContent = (h.leiras || h.tipus || 'hiba') + (h.kezeles ? ' · ' + h.kezeles : '');
+    mi.textContent = (h.leiras || h.tipus || 'hiba') +
+      (h.kezeles ? ' · ' + nev(KEZ_NEV, h.kezeles) : '');
     mit.appendChild(hol); mit.appendChild(mi);
     const jel = document.createElement('div');
     jel.className = 'jel ' + (h.prio || '').toLowerCase();
-    jel.textContent = h.prio || '—';
-    b.appendChild(tav); b.appendChild(mit); b.appendChild(jel);
-    b.onclick = () => ellValaszt(h);
+    jel.textContent = nev(PRIO_NEV, h.prio) || '—';
+    /* A bélyeg és a szöveg két külön érintési terület: a képre a nagy kép
+       nyílik, a szövegre az adatlap. Ezért a kártya nem gomb többé, hanem
+       sor — a gombok benne vannak. */
+    const bely = document.createElement('button');
+    bely.className = 'bely';
+    bely.dataset.bely = h.id;
+    bely.innerHTML = h.foto ? '<span>&#8230;</span>' : '<span>&#9723;</span>';
+    bely.onclick = e => { e.stopPropagation(); hibaNyit(h, 'kep'); };
+
+    /* A fotó a leggyakoribb művelet: ne kelljen hozzá előbb megnyitni a
+       hibát. A kártyán lévő gomb egyenesen a kamerához visz. */
+    const fg = document.createElement('button');
+    fg.className = 'fotoGomb';
+    fg.innerHTML = '&#128247;';
+    fg.title = 'Fotó ehhez a hibához';
+    fg.onclick = e => { e.stopPropagation(); ellValaszt(h); };
+
+    b.appendChild(tav); b.appendChild(bely); b.appendChild(mit); b.appendChild(jel);
+    b.appendChild(fg);
+    b.onclick = () => hibaNyit(h, 'info');
     el.appendChild(b);
   }
+}
+
+/* ===================== hibaképek =====================
+   A Drive-ról lekért képeket eltároljuk, mert ugyanazt a hibát a nap során
+   többször megnézi az ember, és minden alkalommal újra letölteni pazarlás —
+   terepen adatforgalom, a mérnökségen várakozás. A bélyeg és a nagy kép külön
+   tárolódik: a listához tízszer kevesebb adat is elég.
+
+   A kulcs a fájlnév, nem a hiba azonosítója: ha a hibához új fotó kerül, az új
+   fájlnévvel jön, tehát a régi bélyeg nem marad ott tévesen. */
+
+const KEP_TAR = new Map();     // fajlnev|meret -> dataURL
+const KEP_FOLYIK = new Map();  // ugyanaz -> Promise, hogy ne kérjük kétszer
+
+async function hibaKepKer(fajlnev, meret) {
+  if (!fajlnev || !hidKesz()) return null;
+  const kulcs = fajlnev + '|' + meret;
+  if (KEP_TAR.has(kulcs)) return KEP_TAR.get(kulcs);
+  if (KEP_FOLYIK.has(kulcs)) return KEP_FOLYIK.get(kulcs);
+
+  const p = (async () => {
+    try {
+      const j = await hid('hibaKep', { fajlnev, meret }, 40000);
+      if (!j.adat) return null;
+      const url = 'data:' + (j.mime || 'image/jpeg') + ';base64,' + j.adat;
+      KEP_TAR.set(kulcs, url);
+      /* A nagy kép mellé a bélyeget is eltároljuk, ha az még nincs: így a
+         listához nem kell újabb kérés. */
+      if (meret === 'nagy' && !KEP_TAR.has(fajlnev + '|kicsi')) {
+        KEP_TAR.set(fajlnev + '|kicsi', url);
+      }
+      return url;
+    } catch (e) {
+      return null;
+    } finally {
+      KEP_FOLYIK.delete(kulcs);
+    }
+  })();
+  KEP_FOLYIK.set(kulcs, p);
+  return p;
+}
+
+/* A lista bélyegeit egyenként, a megjelenés után töltjük — így a lista
+   azonnal megjelenik, és a képek utána érkeznek, nem egymásra várva. */
+async function belyegekTolt(lista) {
+  for (const { h } of lista) {
+    if (!h.foto) continue;
+    const url = await hibaKepKer(h.foto, 'kicsi');
+    if (!url) continue;
+    const hely = document.querySelector('[data-bely="' + h.id + '"]');
+    if (!hely) continue;
+    hely.innerHTML = '';
+    const im = document.createElement('img');
+    im.src = url;
+    im.alt = '';
+    hely.appendChild(im);
+  }
+}
+
+/* ===================== hiba részletei: három alnézet =====================
+   Kép, info, térkép. Mindegyik mindent megmutat, csak a hangsúly más: a nagy
+   területen a kiválasztott nézet van, alatta mindig ott az adatsáv, és a
+   másik kettő kicsiben, koppintásra váltható. */
+
+const HIBA = { h: null, nezet: 'kep' };
+
+function hibaNyit(h, nezet) {
+  HIBA.h = h;
+  HIBA.nezet = nezet || 'kep';
+  show('scHiba');
+  hibaRajzol();
+}
+
+function hibaNezet(n) {
+  HIBA.nezet = n;
+  hibaRajzol();
+}
+
+function hibaAdatSor(h) {
+  const t = ellTavolsag(h);
+  const r = [];
+  r.push('<span><b>' + h.ut + ' ' + G.pkStr(parseInt(h.oldal, 10)) + ' ' +
+    (isFinite(h.szelveny) ? G.szelvenyStr(h.szelveny) : '—') + '</b></span>');
+  if (t !== null) r.push('<span>' + (t < 1000 ? Math.round(t) + ' m' :
+    (t / 1000).toFixed(1).replace('.', ',') + ' km') + ' innen</span>');
+  if (h.prio) r.push('<span>' + nev(PRIO_NEV, h.prio) + '</span>');
+  if (h.kezeles) r.push('<span>' + nev(KEZ_NEV, h.kezeles) + '</span>');
+  return r.join('');
+}
+
+function hibaRajzol() {
+  const h = HIBA.h;
+  if (!h) return;
+  $('hibaCim').textContent = h.ut + ' ' + G.pkStr(parseInt(h.oldal, 10)) + ' ' +
+    (isFinite(h.szelveny) ? G.szelvenyStr(h.szelveny) : '');
+  for (const b of document.querySelectorAll('.fulek button')) {
+    b.classList.toggle('aktiv', b.dataset.nezet === HIBA.nezet);
+  }
+  const nagy = $('hibaNagy');
+  nagy.className = 'nagyHely ' + HIBA.nezet;
+  $('hibaAdat').innerHTML = hibaAdatSor(h);
+
+  /* Info: a teljes adatlap. Itt mondjuk el azt is, amit a sávba nem fér. */
+  const t = ellTavolsag(h);
+  $('hibaInfo').innerHTML = '<dl>' + [
+    ['Hiba azonosító', h.id],
+    ['Hely', h.ut + ' ' + G.pkStr(parseInt(h.oldal, 10)) + ' ' +
+      (isFinite(h.szelveny) ? G.szelvenyStr(h.szelveny) : '—')],
+    ['Leírás', h.leiras || '—'],
+    ['Hibatípus', h.tipus || '—'],
+    ['Elemtípus', h.elemtipus || '—'],
+    ['Prioritás', nev(PRIO_NEV, h.prio) || '—'],
+    ['Kezelési mód', nev(KEZ_NEV, h.kezeles) || '—'],
+    ['Távolság', t === null ? 'nem meghatározható' : Math.round(t) + ' m'],
+    ['Koordináta', (h.lat !== null && h.lon !== null)
+      ? h.lat.toFixed(6) + ', ' + h.lon.toFixed(6) : 'nincs'],
+    ['Fotó', h.foto || 'nincs'],
+  ].map(([k, v]) => '<dt>' + k + '</dt><dd>' + v + '</dd>').join('') + '</dl>';
+
+  /* Kép: a nagy változat, ha megvan. */
+  const im = $('hibaKep');
+  const all = $('hibaKepAllapot');
+  if (!h.foto) {
+    im.removeAttribute('src');
+    all.textContent = 'Ehhez a hibához nincs fotó a Fotok táblában.';
+  } else {
+    const kesz = KEP_TAR.get(h.foto + '|nagy') || KEP_TAR.get(h.foto + '|kicsi');
+    if (kesz) { im.src = kesz; all.textContent = ''; }
+    else { im.removeAttribute('src'); all.textContent = 'Kép betöltése…'; }
+    hibaKepKer(h.foto, 'nagy').then(url => {
+      if (HIBA.h !== h) return;        // közben másik hibára lépett
+      if (url) { im.src = url; all.textContent = ''; }
+      else if (!kesz) all.textContent = 'A kép nem érhető el a Drive-on.';
+    });
+  }
+
+  /* Térkép: a nagy és a kicsi is ugyanabból a rajzolóból. */
+  hibaTerkepRajzol();
+  hibaKicsikRajzol();
+}
+
+function hibaTerkepKozep(h) {
+  if (h.lat !== null && h.lon !== null) return { lat: h.lat, lon: h.lon };
+  if (G.Pos.lat !== null) return { lat: G.Pos.lat, lon: G.Pos.lon };
+  return null;
+}
+
+function hibaTerkepRajzol() {
+  const h = HIBA.h;
+  const cv = $('hibaTerkep');
+  const kozep = hibaTerkepKozep(h);
+  if (!kozep || !window.Terkep) return;
+  window.Terkep.rajzol(cv, kozep, ELL.hibak, G.Pos.lat !== null ? G.Pos : null,
+    { latoszogM: 900, valasztottId: h.id });
+}
+
+/* A két nem hangsúlyos nézet kicsiben, koppintásra váltható. */
+function hibaKicsikRajzol() {
+  const h = HIBA.h;
+  const el = $('hibaKicsik');
+  el.innerHTML = '';
+  const mas = ['kep', 'info', 'terkep'].filter(n => n !== HIBA.nezet);
+  for (const n of mas) {
+    const b = document.createElement('button');
+    b.onclick = () => hibaNezet(n);
+    if (n === 'kep') {
+      const url = h.foto && (KEP_TAR.get(h.foto + '|kicsi') || KEP_TAR.get(h.foto + '|nagy'));
+      if (url) { const i = document.createElement('img'); i.src = url; b.appendChild(i); }
+      else {
+        const u = document.createElement('span');
+        u.className = 'ures';
+        u.textContent = h.foto ? 'töltés…' : 'nincs fotó';
+        b.appendChild(u);
+      }
+    } else if (n === 'info') {
+      /* Az info-csempén a lényeg látszódjon, ne egy üres doboz: a leírás és
+         a prioritás az, amiért az ember átlépne ide. */
+      const d = document.createElement('span');
+      d.className = 'miniInfo';
+      d.innerHTML = '<b>' + (h.leiras || h.tipus || 'hiba') + '</b>' +
+        (h.prio ? '<i>' + nev(PRIO_NEV, h.prio) + '</i>' : '');
+      b.appendChild(d);
+    } else if (n === 'terkep') {
+      const cv = document.createElement('canvas');
+      b.appendChild(cv);
+      /* A méret csak a beillesztés után ismert, ezért a rajzolás utána jön. */
+      setTimeout(() => {
+        const kozep = hibaTerkepKozep(h);
+        if (kozep && window.Terkep) {
+          window.Terkep.rajzol(cv, kozep, ELL.hibak, G.Pos.lat !== null ? G.Pos : null,
+            { latoszogM: 1400, valasztottId: h.id });
+        }
+      }, 0);
+    }
+    const c = document.createElement('span');
+    c.className = 'cimke';
+    c.textContent = n === 'kep' ? 'kép' : (n === 'info' ? 'info' : 'térkép');
+    b.appendChild(c);
+    el.appendChild(b);
+  }
+}
+
+/* A lista térképen. A középpont a saját helyzet, ha van; különben a
+   legközelebbi hiba — enélkül GPS nélkül üres területre néznénk. */
+function ellTerkepRajzol(lista) {
+  const cv = $('ellTerkep');
+  const P = G.Pos;
+  let kozep = null;
+  if (P.lat !== null && P.gpsHasznos) kozep = { lat: P.lat, lon: P.lon };
+  else {
+    const elso = (lista || []).map(x => x.h).find(h => h.lat !== null);
+    if (elso) kozep = { lat: elso.lat, lon: elso.lon };
+  }
+  if (!kozep || !window.Terkep) return;
+  ELL.pontok = window.Terkep.rajzol(cv, kozep, ELL.hibak,
+    (P.lat !== null && P.gpsHasznos) ? P : null,
+    { latoszogM: ELL.latoszog }) || [];
+}
+
+function ellTerkepKoppint(e) {
+  const cv = $('ellTerkep');
+  const r = cv.getBoundingClientRect();
+  const t = window.Terkep.talalat(ELL.pontok, e.clientX - r.left, e.clientY - r.top, 26);
+  if (!t) return;
+  const h = ELL.hibak.find(x => x.id === t.id);
+  if (h) hibaNyit(h, 'info');
 }
 
 /* A kiválasztott hibához a gyors fotó mód kameráját használjuk, de a felvétel
@@ -919,6 +1221,16 @@ function kepNezo(t) {
     (TIPUS_NEV[t.hibatipus] || '') + ' · ' + (t.statusz === 'LEZART' ? 'lezárt' : PRIO_NEV[t.prioritas] || '');
   $('viewer').classList.add('on');
 }
+/* A nézőbe kész kép-URL is betehető, nem csak saját felvétel: az ellenőrzés
+   módban a Drive-ról letöltött kép dataURL-ként érkezik, amihez nem tartozik
+   objektum-URL, tehát nem is kell felszabadítani. */
+function nezoNyitUrl(url, feliratHtml) {
+  if (nezoUrl) { URL.revokeObjectURL(nezoUrl); nezoUrl = null; }
+  $('viewerImg').src = url;
+  $('viewerCap').innerHTML = feliratHtml || '';
+  $('viewer').classList.add('on');
+}
+
 function kepNezoZar() {
   $('viewer').classList.remove('on');
   $('viewerImg').removeAttribute('src');
@@ -1211,6 +1523,15 @@ function kotesek() {
   $('cancel').onclick = megse;
   kot('sKilep', () => kilepes($('sKilep')));
   kot('sLista', () => { rajzolLista(); show('scList'); });
+  /* Az ellenőrzés módban a fotózásból vissza kell tudni lépni anélkül, hogy
+     felvétel készülne — a kilépés gomb melletti vissza ezt teszi. */
+  kot('sVissza', () => {
+    if (State.mod === 'ellenor') {
+      ELL.valasztott = null;
+      if (HIBA.h) { show('scHiba'); hibaRajzol(); } else { show('scEll'); ellRajzol(); }
+    } else { State.mod = null; napiMent(); show('scStart'); rajzol(); }
+    modsavRajzol();
+  });
   kot('sSet', () => show('scSet'));
   for (const b of document.querySelectorAll('.prios button')) b.onclick = () => ment(b.dataset.prio);
   for (const b of document.querySelectorAll('#tipusGombok button')) {
@@ -1232,6 +1553,37 @@ function kotesek() {
   kot('eSet', () => show('scSet'));
   kot('eKilep', () => kilepes($('eKilep')));
   kot('eUjra', () => ellBetolt(true));
+  kot('hibaBack', () => { show('scEll'); ellRajzol(); });
+  for (const b of document.querySelectorAll('.fulek button')) {
+    b.onclick = () => hibaNezet(b.dataset.nezet);
+  }
+  /* A nagy területre koppintás: képnézetben a teljes képernyős nézőt nyitja,
+     térképnézetben nem tesz semmit (ott a térkép maga a tartalom). */
+  kot('hibaNagy', () => {
+    if (HIBA.nezet !== 'kep' || !HIBA.h || !HIBA.h.foto) return;
+    const url = KEP_TAR.get(HIBA.h.foto + '|nagy') || KEP_TAR.get(HIBA.h.foto + '|kicsi');
+    if (url) nezoNyitUrl(url, hibaAdatSor(HIBA.h));
+  });
+  kot('hibaFoto', () => {
+    if (!HIBA.h) return;
+    ellValaszt(HIBA.h);
+  });
+  kot('eNezet', () => {
+    ELL.terkep = !ELL.terkep;
+    $('eNezet').innerHTML = ELL.terkep ? '&#9776;' : '&#128506;';
+    $('eNezet').setAttribute('aria-label', ELL.terkep ? 'Lista' : 'Térkép');
+    $('ellBody').dataset.sig = '';   // visszaváltáskor épüljön újra
+    ellRajzol();
+  });
+  kot('eKozelit', () => { ELL.latoszog = Math.max(200, ELL.latoszog / 1.8); ellRajzol(); });
+  kot('eTavolit', () => { ELL.latoszog = Math.min(20000, ELL.latoszog * 1.8); ellRajzol(); });
+  const ecv = $('ellTerkep');
+  if (ecv) ecv.addEventListener('click', ellTerkepKoppint);
+  kot('eMind', () => {
+    ELL.mindet = !ELL.mindet;
+    $('eMind').textContent = ELL.mindet ? 'közeli' : 'mind';
+    ellRajzol();
+  });
   kot('reszletNyit', reszletNyitZar);
   kot('listBack', () => show(State.mod ? 'scCap' : 'scStart'));
   $('exportCsv').onclick = csvExport;
@@ -1298,8 +1650,17 @@ function kotesek() {
     try {
       const j = await hid('teszt', {}, 25000);
       if (j.ok !== false && (j.staging || j.kepek)) {
+        /* Az adatbázis külön szerepel: az ellenőrzés mód és a készre jelentés
+           ezen múlik, a fotófeltöltés viszont nem — tehát a kettő állapotát
+           nem szabad egy üzenetbe mosni. */
+        const adat = j.adatbazis
+          ? '  ·  adatbázis: ' + j.adatbazis
+          : (j.adatbazis_hiba
+            ? '  ·  ADATBÁZIS NEM ÉRHETŐ EL — az ellenőrzés mód nem fog menni (' +
+              j.adatbazis_hiba + ')'
+            : '  ·  adatbázis: nem válaszolt (régebbi Code.gs?)');
         toast('Drive-híd rendben ✓  staging: ' + j.staging + '  ·  képek: ' + j.kepek +
-          '  ·  naplóban ' + j.naplo_sorok + ' sor', 7000);
+          '  ·  naplóban ' + j.naplo_sorok + ' sor' + adat, 10000);
       } else if (j.ok === false) {
         toast('Hiba: ' + [j.staging_hiba, j.kepek_hiba, j.naplo_hiba].filter(Boolean).join(' / '), 8000);
       } else {
@@ -1350,6 +1711,8 @@ function kotesek() {
   };
   $('btnDlAll').onclick = osszesLetolt;
   kot('btnAllapot', () => allapotFrissit(true));
+  const temaSel = $('fTema');
+  if (temaSel) temaSel.onchange = e => temaAllit(e.target.value);
   /* Ennek a kötése egy korábbi kódkivágásnál elveszett: a gomb ott volt a
      felületen, de nem csinált semmit. Azóta a holt gombokat teszt keresi. */
   kot('btnFriss', async () => {
@@ -1462,6 +1825,7 @@ function elsoInditas() {
 }
 
 async function init() {
+  temaAllit();
   kotesek();
   modsavRajzol();
   swipeKotes('scStart');

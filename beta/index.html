@@ -7,15 +7,34 @@
 <title>M6 Terep BÉTA</title>
 <link rel="manifest" href="manifest.json">
 <style>
+  /* A téma egyetlen helyen dől el: a body[data-tema] attribútumban. Minden
+     szín változóból jön, így a világos készlet nem új szabályokat jelent,
+     csak más értékeket — és nem lehet elfelejteni egy szabályt átírni.
+
+     A terepi app alapból sötét marad: a kamera előnézete mellett a világos
+     felület vakít, és napfényben a kontraszt amúgy is a sötét háttér +
+     világos szöveg javára dönt. A világos készlet a mérnökségen hasznos. */
   :root{
     --bg:#111317; --panel:#1b1f26; --line:#2b313b; --txt:#eef1f5; --dim:#9aa4b2;
     --ok:#3fb950; --warn:#d99a2b; --bad:#e5534b; --acc:#4c8dff;
+    --kartya:#1b1f26; --kartya-fej:#232833; --arny:rgba(0,0,0,.35);
     --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
     /* A módváltó sáv magassága: a zár és a longer mód alsó blokkja is ebből
        számol, hogy ne tudjanak egymás alá csúszni. 8+74+10+1 = 93. */
     --modsav-h:93px;
     --safe-r:env(safe-area-inset-right,0px);
   }
+  body[data-tema="vilagos"]{
+    --bg:#f3f5f8; --panel:#ffffff; --line:#d3d9e2; --txt:#161a20; --dim:#5d6672;
+    --ok:#1a7f37; --warn:#9a6700; --bad:#c0362c; --acc:#1f5fd0;
+    --kartya:#ffffff; --kartya-fej:#eef1f6; --arny:rgba(20,30,50,.10);
+  }
+  /* A kamera képernyőjén a sötét marad akkor is, ha a felület világos: az
+     élő kép fölötti feliratok csak így olvashatók. */
+  body[data-tema="vilagos"] #scCap,
+  body[data-tema="vilagos"] #prio,
+  body[data-tema="vilagos"] #viewer{--bg:#0b0d11; --panel:#15181e; --txt:#eef1f5;
+    --dim:#9aa4b2; --line:#2b313b; color:var(--txt)}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--txt);
     font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overscroll-behavior:none}
@@ -127,6 +146,72 @@
   }
   .verz{font-size:12px;color:var(--dim);font-weight:400;margin-left:6px;
     font-variant-numeric:tabular-nums}
+  /* Hiba részletei */
+  .fulek{display:flex;gap:6px;padding:8px 12px 0;flex:0 0 auto}
+  .fulek button{flex:1;padding:10px;border:1px solid var(--line);border-radius:10px 10px 0 0;
+    border-bottom:none;background:var(--panel);color:var(--dim);font-size:13.5px}
+  .fulek button.aktiv{background:var(--kartya-fej);color:var(--txt);font-weight:650;
+    border-color:var(--acc)}
+  .hibaTest{flex:1 1 auto;display:flex;flex-direction:column;min-height:0;
+    padding:0 12px 10px;gap:8px}
+  .nagyHely{flex:1 1 auto;min-height:0;position:relative;border:1px solid var(--line);
+    border-top:none;border-radius:0 0 12px 12px;overflow:hidden;background:#0b0d11}
+  .nagyHely img,.nagyHely canvas{position:absolute;inset:0;width:100%;height:100%;display:none}
+  .nagyHely img{object-fit:contain}
+  .nagyHely.kep img{display:block}
+  .nagyHely.terkep canvas{display:block}
+  .infoLap{position:absolute;inset:0;display:none;overflow-y:auto;padding:14px;
+    background:var(--panel);color:var(--txt)}
+  .nagyHely.info .infoLap{display:block}
+  .infoLap dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:7px 14px;font-size:14px}
+  .infoLap dt{color:var(--dim);font-size:12px;align-self:center}
+  .infoLap dd{margin:0;font-variant-numeric:tabular-nums}
+  .kepAllapot{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);
+    margin:0;text-align:center;color:var(--dim);font-size:13px;padding:0 20px}
+  .nagyHely.info .kepAllapot,.nagyHely.terkep .kepAllapot{display:none}
+  .adatSav{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;
+    color:var(--dim);padding:2px 2px 0;font-variant-numeric:tabular-nums}
+  .adatSav b{color:var(--txt);font-weight:600}
+  .kicsik{flex:0 0 auto;display:flex;gap:8px}
+  .kicsik button{flex:1;height:68px;border:1px solid var(--line);border-radius:10px;
+    overflow:hidden;position:relative;background:#0b0d11;padding:0}
+  .kicsik img,.kicsik canvas{width:100%;height:100%;object-fit:cover;display:block}
+  .kicsik .miniInfo{display:flex;flex-direction:column;align-items:center;
+    justify-content:center;height:100%;gap:3px;padding:0 6px;text-align:center}
+  .kicsik .miniInfo b{font-size:12px;font-weight:600;color:var(--txt);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+  .kicsik .miniInfo i{font-size:10.5px;font-style:normal;color:var(--dim)}
+  .kicsik .ures{display:flex;align-items:center;justify-content:center;height:100%;
+    font-size:11px;color:var(--dim)}
+  .kicsik .cimke{position:absolute;left:0;right:0;bottom:0;font-size:10.5px;
+    background:rgba(10,12,16,.72);color:#eef1f5;padding:2px 0}
+  .hibaLab{flex:0 0 auto;padding:0 12px calc(12px + var(--safe-b))}
+  .nagyGomb{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;
+    border:1px solid var(--acc);border-radius:13px;background:rgba(76,141,255,.14);
+    color:var(--txt);font-size:15px;font-weight:650;text-align:left}
+  .nagyGomb small{display:block;font-size:11.5px;font-weight:400;color:var(--dim);margin-top:2px}
+  .ikonKor{flex:0 0 38px;width:38px;height:38px;border-radius:11px;display:flex;
+    align-items:center;justify-content:center;font-size:19px;background:rgba(76,141,255,.2)}
+
+  /* a lista kártyáin is legyen kép */
+  .hibaKartya .bely{flex:0 0 58px;width:58px;height:46px;border-radius:8px;overflow:hidden;
+    background:#0b0d11;display:flex;align-items:center;justify-content:center}
+  .hibaKartya .bely img{width:100%;height:100%;object-fit:cover;display:block}
+  .hibaKartya .bely span{font-size:17px;color:var(--dim)}
+  /* Fotó gomb a kártyán: a leggyakoribb művelet ne igényeljen külön lépést. */
+  .hibaKartya .fotoGomb{flex:0 0 auto;width:42px;height:42px;border-radius:11px;
+    border:1px solid var(--acc);background:rgba(76,141,255,.14);color:var(--txt);
+    font-size:17px;display:flex;align-items:center;justify-content:center}
+  .hibaKartya .fotoGomb:active{background:rgba(76,141,255,.3)}
+
+  .ellTerkepHely{flex:1 1 auto;position:relative;margin:0 12px
+    calc(var(--modsav-h) + 10px + var(--safe-b));border:1px solid var(--line);
+    border-radius:12px;overflow:hidden;min-height:0}
+  .ellTerkepHely canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  .zoomGombok{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px}
+  .zoomGombok button{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);
+    background:rgba(10,12,16,.7);color:#eef1f5;font-size:20px;line-height:1}
+
   .pill.tap{border-style:solid;padding:5px 10px;min-height:30px}
   /* Ellenőrzés módban látszania kell, melyik hibához fotózunk — ez a
      felvétel legfontosabb kísérőadata, nem lehet csak egy értesítés. */
@@ -254,9 +339,22 @@
     border:1px solid var(--line);border-radius:8px}
   .empty{text-align:center;color:var(--dim);padding:48px 20px;font-size:14px;line-height:1.6}
 
-  .szekcio{margin-bottom:22px}
-  .szekcio h2{font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:1px;
-    margin:0 0 10px 2px;font-weight:600}
+  /* Kártyák: a szekciók eddig csak egy halvány felirattal voltak elválasztva,
+     és egy hosszú listának látszottak. A fejléc színe és ikonja adja a
+     tájékozódási pontot — egy pillantásból látszik, hol kell keresni. */
+  .szekcio{margin-bottom:16px;background:var(--kartya);border:1px solid var(--line);
+    border-radius:14px;overflow:hidden;box-shadow:0 1px 3px var(--arny)}
+  .szekcio h2{display:flex;align-items:center;gap:9px;margin:0;
+    padding:11px 14px;background:var(--kartya-fej);border-bottom:1px solid var(--line);
+    font-size:13.5px;font-weight:650;color:var(--txt);text-transform:none;letter-spacing:0}
+  .szekcio h2 .jel{width:26px;height:26px;flex:0 0 26px;border-radius:8px;
+    display:flex;align-items:center;justify-content:center;font-size:14px;
+    background:rgba(76,141,255,.16);color:var(--acc)}
+  .szekcio h2 .jel.zold{background:rgba(63,185,80,.16);color:var(--ok)}
+  .szekcio h2 .jel.sarga{background:rgba(217,154,43,.18);color:var(--warn)}
+  .szekcio h2 .jel.piros{background:rgba(229,83,75,.16);color:var(--bad)}
+  .szekcio .tartalom{padding:13px 14px}
+  .szekcio .tartalom > :last-child{margin-bottom:0}
   .field{margin-bottom:13px}
   .field label{display:block;font-size:11.5px;color:var(--dim);margin-bottom:5px}
   .field input,.field select{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;
@@ -341,6 +439,7 @@
       <span id="sUt">—</span><span id="sPk">—</span><span class="sz" id="sSz">—</span>
       <span class="ellJel hide" id="sEllJel"></span>
       <div class="jobbra">
+        <button class="ikon hide" id="sVissza" aria-label="Vissza">&lsaquo;</button>
         <button class="ikon" id="sSet" aria-label="Beállítások">&#9881;</button>
         <button class="ikon" id="sKilep" aria-label="Kilépés">&#10005;</button>
       </div>
@@ -412,6 +511,8 @@
   <div class="sarkok">
     <button class="ikon" id="eLista" aria-label="Tételek"><span>&#9776;</span><b id="ellCnt">0</b></button>
     <div class="jobbra">
+      <button class="ikon" id="eNezet" aria-label="Lista vagy térkép">&#128506;</button>
+      <button class="ikon" id="eMind" aria-label="Közeli vagy mind">mind</button>
       <button class="ikon" id="eUjra" aria-label="Lista frissítése">&#8635;</button>
       <button class="ikon" id="eSet" aria-label="Beállítások">&#9881;</button>
       <button class="ikon" id="eKilep" aria-label="Kilépés">&#10005;</button>
@@ -422,7 +523,52 @@
     <p class="note" id="eAllapot">Nyitott hibák betöltése…</p>
   </div>
   <div class="body" id="ellBody"></div>
+  <!-- Ugyanaz a lista térképen. A rajzoló közös a hiba lapjáéval, csak itt
+       az egész terület az övé, és a koppintás a hibát nyitja meg. -->
+  <div class="ellTerkepHely hide" id="ellTerkepHely">
+    <canvas id="ellTerkep"></canvas>
+    <div class="zoomGombok">
+      <button id="eKozelit">+</button>
+      <button id="eTavolit">&minus;</button>
+    </div>
+  </div>
   <nav class="modsav" id="modsavEll"></nav>
+</div>
+
+<!-- Hiba részletei: három alnézet egy képernyőn. Mindegyik mindent megmutat,
+     csak a hangsúly más — így nem kell visszalépni azért, hogy az ember
+     megnézze a másik felét. -->
+<div class="screen" id="scHiba">
+  <div class="top">
+    <button id="hibaBack">&lsaquo; Lista</button>
+    <h1 id="hibaCim">—</h1>
+  </div>
+  <nav class="fulek">
+    <button data-nezet="kep">Kép</button>
+    <button data-nezet="info">Info</button>
+    <button data-nezet="terkep">Térkép</button>
+  </nav>
+
+  <div class="hibaTest" id="hibaTest">
+    <!-- nagy terület: a hangsúlyos nézet -->
+    <div class="nagyHely" id="hibaNagy">
+      <img id="hibaKep" alt="">
+      <canvas id="hibaTerkep"></canvas>
+      <div class="infoLap" id="hibaInfo"></div>
+      <p class="kepAllapot" id="hibaKepAllapot"></p>
+    </div>
+    <!-- keskeny adatsáv: minden nézetben ott van -->
+    <div class="adatSav" id="hibaAdat"></div>
+    <!-- a másik két nézet kicsiben -->
+    <div class="kicsik" id="hibaKicsik"></div>
+  </div>
+
+  <div class="hibaLab">
+    <button class="nagyGomb" id="hibaFoto">
+      <span class="ikonKor">&#128247;</span>
+      <span>Fotó készítése<small id="hibaFotoAlcim">státuszfrissítés vagy lezárás</small></span>
+    </button>
+  </div>
 </div>
 
 <div class="screen" id="scList">
@@ -477,7 +623,8 @@
   <div class="body">
 
     <div class="szekcio">
-      <h2>Rögzítő</h2>
+      <h2><span class="jel">&#128100;</span>Rögzítő</h2>
+      <div class="tartalom">
       <div class="field"><label>Ki rögzít?</label>
         <select id="fUser"><option value="">— nincs kiválasztva —</option></select></div>
       <p class="note" id="monoKi"></p>
@@ -486,10 +633,26 @@
       <button class="big" id="btnUserFrissit">Felhasználólista frissítése a Drive-ról</button>
       <div class="field"><label>Út rögzítése, ha a GPS bizonytalan</label>
         <select id="fUt"><option value="">automatikus</option></select></div>
+      </div>
     </div>
 
     <div class="szekcio">
-      <h2>Kamera és mentés</h2>
+      <h2><span class="jel">&#127769;</span>Megjelenés</h2>
+      <div class="tartalom">
+        <div class="field"><label>Téma</label>
+          <select id="fTema">
+            <option value="rendszer">A telefon beállítása szerint</option>
+            <option value="sotet">Sötét</option>
+            <option value="vilagos">Világos</option>
+          </select></div>
+        <p class="note">A fotózás képernyője sötét marad akkor is, ha a felület
+          világos — az élő kép fölötti feliratok csak így olvashatók.</p>
+      </div>
+    </div>
+
+    <div class="szekcio">
+      <h2><span class="jel zold">&#128247;</span>Kamera és mentés</h2>
+      <div class="tartalom">
       <div class="field"><label>Felbontás</label>
         <select id="fFelb">
           <option value="1920">Normál — 1920 képpont</option>
@@ -503,10 +666,12 @@
           <option value="soha">Soha</option>
         </select></div>
       <button class="big" id="btnCam">Kamera újraindítása</button>
+      </div>
     </div>
 
     <div class="szekcio">
-      <h2>Drive</h2>
+      <h2><span class="jel sarga">&#9729;</span>Drive-híd</h2>
+      <div class="tartalom">
       <div class="field"><label>Drive-híd címe — Apps Script /exec</label>
         <input id="fUrl" placeholder="https://script.google.com/macros/s/.../exec"></div>
       <div class="field"><label>Drive-híd jelszó</label>
@@ -523,10 +688,12 @@
       <button class="big" id="btnTest">Drive-híd tesztelése</button>
       <button class="big" id="btnPush">Feltöltés indítása most</button>
       <button class="big" id="btnShare">Beállítás megosztása kollégával</button>
+      </div>
     </div>
 
     <div class="szekcio">
-      <h2>Karbantartás</h2>
+      <h2><span class="jel piros">&#128295;</span>Karbantartás</h2>
+      <div class="tartalom">
       <button class="big" id="btnAllapot">Állapotok frissítése az asztali oldalról</button>
       <p class="note">Megkérdezi a naplót, mi lett a feltöltött tételekkel. Amit az
         asztali oldalon feldolgoztál vagy elvetettél, annak a képe felszabadul a
@@ -536,6 +703,7 @@
       <button class="big" id="btnCsv2">CSV export</button>
       <button class="big vesz" id="btnWipe">Nap lezárása — lista ürítése</button>
       <p class="note" id="diag"></p>
+      </div>
     </div>
 
   </div>
@@ -562,6 +730,7 @@
 
 <script src="data.js"></script>
 <script src="app.js"></script>
+<script src="terkep.js"></script>
 <script src="ui.js"></script>
 </body>
 </html>

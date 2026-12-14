@@ -15,8 +15,8 @@
    és a gyorsítótár csak tartalék. Terepen, hálózat nélkül ugyanúgy
    elindul, csak a tárolóból. A szelvényadat marad tár-először, mert
    200 kB, és soha nem változik. */
-const CACHE = 'terep-beta-v18';
-const FILES = ['./', './index.html', './data.js', './app.js', './ui.js', './manifest.json', './icon.svg'];
+const CACHE = 'terep-beta-v23';
+const FILES = ['./', './index.html', './data.js', './app.js', './terkep.js', './ui.js', './manifest.json', './icon.svg'];
 const KIHAGY = ['import.html', 'import.js'];
 const HALO_ELOSZOR = ['/', 'index.html', 'app.js', 'ui.js', 'manifest.json'];
 const HALO_TURELEM = 2500;   // ennyit várunk a hálózatra, aztán a tárolóból adjuk

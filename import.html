@@ -11,8 +11,11 @@
 <link rel="icon" href="import-icon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#111317">
 <style>
+  /* A téma a body[data-tema]-ból dől el, minden szín változóból jön. */
   :root{--bg:#111317;--panel:#1b1f26;--line:#2b313b;--txt:#eef1f5;--dim:#9aa4b2;
         --ok:#3fb950;--warn:#d99a2b;--bad:#e5534b;--acc:#4c8dff}
+  body[data-tema="vilagos"]{--bg:#f3f5f8;--panel:#ffffff;--line:#d3d9e2;
+        --txt:#161a20;--dim:#5d6672;--ok:#1a7f37;--warn:#9a6700;--bad:#c0362c;--acc:#1f5fd0}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--txt);
        font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -68,6 +71,9 @@
   td,th{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left}
   th{color:var(--dim);font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.7px}
   .verz{font-size:13px;color:var(--dim);font-weight:400;margin-left:8px}
+  .fejsor{display:flex;align-items:center;gap:14px}
+  .fejsor h1{flex:1 1 auto;margin:0}
+  #bTema{flex:0 0 auto;font-size:17px;padding:8px 12px}
   .jelolo{display:flex;align-items:center;gap:8px;margin-top:12px;
     font-size:13.5px;color:var(--dim);cursor:pointer}
   .jelolo input{width:17px;height:17px}
@@ -94,7 +100,10 @@
 <body>
 <div class="wrap">
 
-<h1>TolnAPP importáló <span class="verz">v20</span></h1>
+<div class="fejsor">
+  <h1>TolnAPP importáló <span class="verz">v21</span></h1>
+  <button class="btn" id="bTema" title="Világos vagy sötét">&#9728;</button>
+</div>
 <div class="sub">A terepi appból kapott CSV-ből és fotókból beilleszthető táblázatsorokat,
 valamint a Drive-ba másolható, átnevezett képeket készít. A képek és az adatok
 a böngésződben dolgozódnak fel; a Drive felé csak a híd kommunikál.</div>
@@ -255,7 +264,24 @@ a böngésződben dolgozódnak fel; a Drive felé csak a híd kommunikál.</div>
     <button class="btn" id="bDl">Képek letöltése átnevezve (<span id="dlCnt">0</span>)</button>
   </div>
 
-  <p class="step" data-n="2" style="margin-top:18px"><b>Illeszd be a sorokat</b> a Google Sheetbe.
+  <!-- Közvetlen beírás: a vágólapos út alatta megmarad tartalékként. -->
+  <div class="card hide" id="cIras" style="margin-top:18px">
+    <div class="kFej">
+      <h3>Beírás a táblákba — <span id="iSorDb">0</span> sor</h3>
+    </div>
+    <p class="note">A híd négy lapra ír: <code>Hibak</code>, <code>HibaMegfigyelesek</code>,
+      <code>BurkolatMegfigyelesReszletek</code>, <code>Fotok</code>. Előbb ellenőrzi, hogy a
+      lapok oszlopsorrendje egyezik-e azzal, amire a kód számít — ha nem, nem ír semmit.
+      A már bent lévő azonosítókat kihagyja, tehát kétszer megnyomva sem duplikál.</p>
+    <div id="iLista" class="kLista"></div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn" id="bIrProba">Mit írna be? — megtekintés</button>
+      <button class="btn pri" id="bIr" disabled>Beírás indítása</button>
+    </div>
+    <p class="note" id="iAllapot"></p>
+  </div>
+
+  <p class="step" data-n="2" style="margin-top:18px"><b>Vagy illeszd be kézzel</b> a Google Sheetbe.
     Mindegyik blokknál kattints a saját lapjának első <i>üres</i> sorának A oszlopába, és nyomj
     <kbd>Ctrl</kbd>+<kbd>V</kbd>-t. A sorrend mindegy, a hivatkozások azonosítóval mennek.</p>
 
@@ -315,9 +341,9 @@ a böngésződben dolgozódnak fel; a Drive felé csak a híd kommunikál.</div>
 <!-- A verzió a hivatkozásokban is szerepel. Enélkül a böngésző saját
      gyorsítótára friss import.html-t régi import.js-szel párosíthat: a lapon
      ott vannak az új elemek, de nem tölti fel őket semmi. -->
-<script src="data.js?v=v20"></script>
-<script src="app.js?v=v20"></script>
-<script src="import.js?v=v20"></script>
+<script src="data.js?v=v21"></script>
+<script src="app.js?v=v21"></script>
+<script src="import.js?v=v21"></script>
 <script>
 /* A telepíthetőséghez a Chrome olyan service workert kér, ami ezt a lapot is
    kezeli. A terepi app sw.js-e ugyanebben a hatókörben van, és az importáló
